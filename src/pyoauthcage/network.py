@@ -195,6 +195,9 @@ def ipv6_analysis(groups: List[int]) -> Dict[str, object]:
     if all(group == 0 for group in groups[:6]) and not (groups[6] == 0 and groups[7] in (0, 1)):
         embedded = _ipv4_from_groups(groups)
         return {"scope": "tunnel", "tunnel": "ipv4-compatible", "embedded_ipv4": embedded, "embedded_scope": ipv4_scope(embedded)}
+    if groups[4] in (0x0000, 0x0200) and groups[5] == 0x5EFE:
+        embedded = _ipv4_from_groups(groups)
+        return {"scope": "tunnel", "tunnel": "isatap", "embedded_ipv4": embedded, "embedded_scope": ipv4_scope(embedded)}
     if (groups[0] & 0xFE00) == 0xFC00:
         return {"scope": "unique-local", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
     if (groups[0] & 0xFFC0) == 0xFE80:

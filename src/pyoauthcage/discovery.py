@@ -160,11 +160,10 @@ def _audit_host(parts: Mapping[str, object], policy: OAuthPolicy, field: str, fi
         findings.add("PYOAUTHCAGE_ENDPOINT_INTERNAL_HOST", field + " targets localhost, a single-label, .local, or .internal name", field, "critical")
     trailing_dot = host.endswith(".")
     core = host[:-1] if trailing_dot else host
-    try:
-        ascii_core = core.encode("idna").decode("ascii").lower()
-    except (UnicodeError, ValueError):
-        findings.add("PYOAUTHCAGE_ENDPOINT_HOST_INVALID", field + " host is not a valid DNS name", field, "high")
+    if any(ord(char) > 0x7F for char in core):
+        findings.add("PYOAUTHCAGE_ENDPOINT_HOST_INVALID", field + " host must be ASCII or punycode encoded", field, "high")
         return {"host_kind": "domain", "ip_scope": None, "tunnel": None}
+    ascii_core = core.lower()
     if len(ascii_core) > 253:
         findings.add("PYOAUTHCAGE_ENDPOINT_HOST_INVALID", field + " host is not a valid DNS name", field, "high")
     else:
@@ -222,31 +221,41 @@ def audit_endpoint_url(endpoint: object, policy: object = None) -> object:
     )
 
 
-def _document_stats(value: object) -> Dict[str, object]:
+def _document_stats(value: object, max_depth_limit: int, max_keys_limit: int) -> Dict[str, object]:
     keys = 0
     max_depth = 0
     cyclic = False
+    exceeded = False
     stack = [(value, 0, frozenset())]
+    seen = set()
     while stack:
         item, depth, path = stack.pop()
         if not isinstance(item, (Mapping, list, tuple)):
             continue
+        if depth > max_depth_limit:
+            exceeded = True
+            break
         identity = id(item)
         if identity in path:
             cyclic = True
+            break
+        if identity in seen:
             continue
+        seen.add(identity)
         max_depth = max(max_depth, depth)
-        children = []
         if isinstance(item, Mapping):
             keys += len(item)
             children = list(item.values())
         else:
             keys += len(item)
             children = list(item)
+        if keys > max_keys_limit:
+            exceeded = True
+            break
         next_path = path | {identity}
         for child in children:
             stack.append((child, depth + 1, next_path))
-    return {"keys": keys, "max_depth": max_depth, "cyclic": cyclic}
+    return {"keys": keys, "max_depth": max_depth, "cyclic": cyclic, "exceeded": exceeded}
 
 
 def _parse_int_factory(policy: OAuthPolicy):
@@ -426,6 +435,36 @@ def _scan_mapping_numbers_and_keys(value: object, policy: OAuthPolicy, findings:
     return bad
 
 
+def _scan_mapping_unpaired_surrogates(value: object) -> bool:
+    stack = [value]
+    seen = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+                return True
+            continue
+        if isinstance(item, Mapping):
+            identity = id(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            for key, nested in item.items():
+                if isinstance(key, str) and any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+                    return True
+                if isinstance(nested, (str, Mapping, list, tuple)):
+                    stack.append(nested)
+        elif isinstance(item, (list, tuple)):
+            identity = id(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            for nested in item:
+                if isinstance(nested, (str, Mapping, list, tuple)):
+                    stack.append(nested)
+    return False
+
+
 def audit_discovery_metadata(input_value: object, expected_issuer: object = None, policy: object = None, **options: object) -> object:
     """Audit an OIDC discovery document without network access or JSON recursion."""
     reject_unknown_options(options, {"policy", "expectedIssuer"}, "discovery audit")
@@ -446,12 +485,15 @@ def audit_discovery_metadata(input_value: object, expected_issuer: object = None
         if injection_key is not None:
             findings.add("PYOAUTHCAGE_PROTOTYPE_POLLUTION", "discovery document contains an object injection key", "discovery", "critical")
             usable = False
-        stats = _document_stats(document)
-        if stats["cyclic"] or int(stats["max_depth"]) > resolved.max_discovery_depth or int(stats["keys"]) > resolved.max_discovery_keys:
+        stats = _document_stats(document, resolved.max_discovery_depth, resolved.max_discovery_keys)
+        if stats["cyclic"] or stats["exceeded"] or int(stats["max_depth"]) > resolved.max_discovery_depth or int(stats["keys"]) > resolved.max_discovery_keys:
             findings.add("PYOAUTHCAGE_RESOURCE_LIMIT", "discovery document exceeds depth, key count, or structure limits", "discovery", "high")
             usable = False
         if _scan_mapping_numbers_and_keys(document, resolved, findings):
             findings.add("PYOAUTHCAGE_RESOURCE_LIMIT", "discovery document contains non-string keys, non-finite numbers, or oversized integers", "discovery", "high")
+            usable = False
+        if _scan_mapping_unpaired_surrogates(document):
+            findings.add("PYOAUTHCAGE_UNPAIRED_SURROGATE", "discovery document contains an unpaired Unicode surrogate", "discovery", "high")
             usable = False
 
     issuer_canonical = None

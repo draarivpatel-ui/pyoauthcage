@@ -145,7 +145,7 @@ pyoauthcage verify-pkce VERIFIER CHALLENGE --method S256
 pyoauthcage gen-pkce --json
 ```
 
-Audit commands exit 0 when valid, 1 when security findings block the input, and 2 for operational or input reading failures. Standard input for discovery is bounded by the selected policy and is never stripped, so hostile whitespace remains visible to validation. Output is terminal neutralized against ANSI control, C0, C1, Unicode format characters, bidi controls, U+2028, and U+2029.
+Audit commands exit 0 when valid, 1 when security findings block the input, and 2 for operational or input reading failures. Standard input is bounded by the selected policy. PKCE stdin removes at most one trailing line ending while preserving every other whitespace character for validation. Output is terminal neutralized against ANSI control, C0, C1, Unicode format characters, bidi controls, U+2028, and U+2029.
 
 ## Error model
 

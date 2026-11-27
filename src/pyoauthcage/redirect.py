@@ -7,8 +7,9 @@ from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 from .errors import OAuthCageError, redact_sensitive_text
 from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
 from .network import canonical_ipv6, parse_ipv4_like
+from .params import decode_percent_layers, scan_sensitive_query_parameter_names
 from .policy import OAuthPolicy, create_oauth_policy, resolve_policy
-from .util import SENSITIVE_PARAMETER_NAMES, UNRESERVED_CHARS, first_unsafe_character, freeze_deep, percent_decode, reject_unknown_options
+from .util import UNRESERVED_CHARS, first_unsafe_character, freeze_deep, reject_unknown_options
 from .validation import collect_string_findings
 
 DANGEROUS_SCHEMES = frozenset(("javascript", "data", "vbscript", "file", "blob", "filesystem"))
@@ -103,9 +104,11 @@ def _canonical_host(host_text: str, bracketed: bool, field: str, findings: List[
         return None
     trailing_dot = host_text.endswith(".")
     core = host_text[:-1] if trailing_dot else host_text
-    try:
-        ascii_core = core.encode("idna").decode("ascii").lower()
-    except (UnicodeError, ValueError):
+    if any(ord(char) > 0x7F for char in core):
+        findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_HOST_INVALID", "high", field + " host must be ASCII or punycode encoded", field))
+        return None
+    ascii_core = core.lower()
+    if len(ascii_core) > 253:
         findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_HOST_INVALID", "high", field + " host is not a valid DNS name", field))
         return None
     labels = ascii_core.split(".")
@@ -159,28 +162,16 @@ def _canonicalize_component(text: str, context: str, field: str, findings: List[
     return "".join(output)
 
 
-def _decode_repeatedly(segment: str) -> str:
-    decoded = segment
-    for _round in range(3):
-        if "%" not in decoded:
-            break
-        try:
-            next_value = percent_decode(decoded)
-        except OAuthCageError:
-            break
-        if next_value == decoded:
-            break
-        decoded = next_value
-    return decoded
-
-
 def _scan_path(path: str, field: str, findings: List[OAuthFinding]) -> None:
     if "//" in path:
         findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_DOUBLE_SLASH", "critical", field + " contains a repeated path slash", field))
     for segment in path.split("/"):
         if not segment:
             continue
-        decoded = _decode_repeatedly(segment)
+        layer = decode_percent_layers(segment)
+        decoded = str(layer["text"])
+        if layer["invalid_encoding"] or layer["incomplete"]:
+            findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_ENCODING", "high", field + " path contains invalid or excessively nested percent encoding", field))
         if decoded in (".", "..") or (decoded and all(char == "." for char in decoded)):
             findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_PATH_TRAVERSAL", "critical", field + " path contains a dot traversal segment", field))
         if "/" in decoded:
@@ -197,24 +188,15 @@ def _scan_path(path: str, field: str, findings: List[OAuthFinding]) -> None:
 def _scan_query(query: Optional[str], field: str, findings: List[OAuthFinding]) -> None:
     if query is None:
         return
-    for piece in query.split("&"):
-        raw_name = piece.split("=", 1)[0]
-        try:
-            name = percent_decode(raw_name, plus_as_space=True).lower()
-        except OAuthCageError:
-            findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_ENCODING", "high", field + " query contains invalid percent encoded UTF-8", field))
-            continue
-        if name in SENSITIVE_PARAMETER_NAMES or name == "code":
-            findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_SECRET_IN_QUERY", "critical", field + " query contains a sensitive OAuth parameter name", field))
-    decoded_query = query
-    try:
-        for _round in range(3):
-            next_query = percent_decode(decoded_query, plus_as_space=True)
-            if next_query == decoded_query:
-                break
-            decoded_query = next_query
-    except OAuthCageError:
-        return
+    sensitive_scan = scan_sensitive_query_parameter_names(query)
+    if sensitive_scan["invalid_encoding"] or sensitive_scan["incomplete"]:
+        findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_ENCODING", "high", field + " query contains invalid or excessively nested percent encoding", field))
+    if sensitive_scan["sensitive"]:
+        findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_SECRET_IN_QUERY", "critical", field + " query contains a sensitive OAuth parameter name", field))
+    layer = decode_percent_layers(query, plus_as_space=True)
+    decoded_query = str(layer["text"])
+    if layer["invalid_encoding"] or layer["incomplete"]:
+        findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_ENCODING", "high", field + " query contains invalid or excessively nested percent encoding", field))
     if "\\" in decoded_query:
         findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_BACKSLASH", "critical", field + " query contains an encoded backslash", field))
     if first_unsafe_character(decoded_query) is not None:

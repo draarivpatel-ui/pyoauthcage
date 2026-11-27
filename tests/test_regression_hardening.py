@@ -138,11 +138,6 @@ class RegressionHardeningTests(unittest.TestCase):
         self.assertTrue(json.loads(out)["valid"])
         self.assertNotIn(VERIFIER, out)
 
-    def test_cli_verify_pkce_stdin_preserves_hostile_whitespace(self):
-        code, out, err = run_cli(["verify-pkce", "--verifier-stdin", "--challenge", CHALLENGE, "--json"], (VERIFIER + "\n").encode())
-        self.assertEqual(code, 1)
-        self.assertNotIn(VERIFIER, out + err)
-
     def test_cli_gen_pkce_has_legacy_and_protocol_key_names(self):
         code, out, _ = run_cli(["gen-pkce", "--json"])
         item = json.loads(out)
@@ -164,6 +159,159 @@ class RegressionHardeningTests(unittest.TestCase):
         view = memoryview(b"x" * 70000)
         with self.assertRaises(cage.OAuthCageError):
             freeze_deep({"bytes": view})
+
+    def test_deeply_nested_encoded_traversal_rejected(self):
+        uri = "https://client.example/callback/%2525252e%2525252e/admin"
+        result = cage.audit_redirect_uri(uri, [uri])
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_PATH_TRAVERSAL", result.codes())
+
+    def test_deeply_nested_encoded_slash_rejected(self):
+        uri = "https://client.example/callback/%2525252fadmin"
+        result = cage.audit_redirect_uri(uri, [uri])
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_PATH_TRAVERSAL", result.codes())
+
+    def test_invalid_utf8_percent_encoding_rejected_in_path_and_query(self):
+        for uri in (
+            "https://client.example/callback/%ff",
+            "https://client.example/callback/%C3%28",
+            "https://client.example/callback?x=%ff",
+        ):
+            with self.subTest(uri=uri):
+                result = cage.audit_redirect_uri(uri, [uri])
+                self.assertFalse(result.valid)
+                self.assertIn("PYOAUTHCAGE_INVALID_ENCODING", result.codes())
+
+    def test_nested_encoded_secret_query_name_rejected(self):
+        uri = "https://client.example/callback?%2561ccess_token=secretvalue"
+        result = cage.audit_redirect_uri(uri, [uri])
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_SECRET_IN_QUERY", result.codes())
+
+    def test_legacy_idna_collision_hostname_rejected(self):
+        result = cage.audit_redirect_uri("https://faß.de/callback", ["https://fass.de/callback"])
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_HOST_INVALID", result.codes())
+
+    def test_endpoint_unicode_hostname_rejected(self):
+        result = cage.audit_endpoint_url("https://faß.de/jwks")
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_ENDPOINT_HOST_INVALID", result.codes())
+
+    def test_isatap_endpoint_tunnel_rejected(self):
+        result = cage.audit_endpoint_url("https://[2001:470:1f10:1::5efe:7f00:1]/jwks")
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_ENDPOINT_TUNNEL_DENIED", result.codes())
+
+    def test_repeated_chunk_state_is_predictable_at_any_width(self):
+        for value in ("abcdefghi" * 5, "abcdefghij" * 4 + "ab", "abcabcabcabcabcabcabcab"):
+            with self.subTest(value=value):
+                with self.assertRaises(cage.OAuthCageError) as caught:
+                    cage.validate_state_shape(value)
+                self.assertEqual(caught.exception.code, "PYOAUTHCAGE_STATE_PREDICTABLE")
+
+    def test_non_byte_or_noncontiguous_memoryview_fails_closed(self):
+        hostiles = [memoryview(b"abcd").cast("H"), memoryview(bytearray(b"abcdef"))[::2]]
+        for view in hostiles:
+            with self.subTest(format=view.format, contiguous=view.contiguous):
+                result = cage.audit_discovery_metadata(view, expected_issuer=ISSUER)
+                self.assertFalse(result.valid)
+                self.assertIn("PYOAUTHCAGE_INVALID_INPUT", result.codes())
+
+    def test_discovery_unpaired_surrogate_rejected(self):
+        document = {
+            "issuer": ISSUER,
+            "authorization_endpoint": "https://issuer.example/auth",
+            "token_endpoint": "https://issuer.example/token",
+            "jwks_uri": "https://issuer.example/jwks",
+            "id_token_signing_alg_values_supported": ["RS256"],
+            "code_challenge_methods_supported": ["S256"],
+            "extra": "\ud800",
+        }
+        result = cage.audit_discovery_metadata(document, expected_issuer=ISSUER)
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_UNPAIRED_SURROGATE", result.codes())
+
+    def test_discovery_shared_dag_shape_is_bounded(self):
+        child = {}
+        for _ in range(30):
+            child = {"left": child, "right": child}
+        result = cage.audit_discovery_metadata(child, expected_issuer=ISSUER)
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_RESOURCE_LIMIT", result.codes())
+
+    def test_grant_type_stats_do_not_leak_secret_assignment(self):
+        secret = "secret-token-value-123456"
+        result = cage.audit_token_request("grant_type=access_token%3D" + secret + "&client_id=client")
+        rendered = json.dumps(result.to_dict())
+        self.assertNotIn(secret, rendered)
+        self.assertNotIn(secret, str(result.stats))
+
+    def test_authorization_url_base_must_be_safe_https(self):
+        params = {
+            "response_type": "code",
+            "client_id": "client",
+            "redirect_uri": REDIRECT,
+            "state": STATE,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+        }
+        query = urllib.parse.urlencode(params)
+        for base in ("javascript:alert(1)", "http://issuer.example/auth", "not-a-url"):
+            with self.subTest(base=base):
+                result = cage.audit_auth_request(base + "?" + query, registered_redirect_uris=[REDIRECT])
+                self.assertFalse(result.valid)
+                self.assertTrue(any(code.startswith("PYOAUTHCAGE_ENDPOINT_") or code.startswith("PYOAUTHCAGE_REDIRECT_") for code in result.codes()))
+
+    def test_callback_base_uses_registered_redirect_when_supplied(self):
+        query = "code=abcdef0123456789&state=" + STATE + "&iss=" + urllib.parse.quote(ISSUER, safe="")
+        result = cage.audit_callback(
+            "https://evil.example/callback?" + query,
+            expected_state=STATE,
+            expected_issuer=ISSUER,
+            registered_redirect_uris=[REDIRECT],
+        )
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_MISMATCH", result.codes())
+
+    def test_callback_dangerous_base_rejected_without_registered(self):
+        query = "code=abcdef0123456789&state=" + STATE + "&iss=" + urllib.parse.quote(ISSUER, safe="")
+        result = cage.audit_callback("javascript:alert(1)?" + query, expected_state=STATE, expected_issuer=ISSUER)
+        self.assertFalse(result.valid)
+        self.assertIn("PYOAUTHCAGE_REDIRECT_DANGEROUS_SCHEME", result.codes())
+
+    def test_referer_secret_detected_with_malformed_value_or_nested_key(self):
+        query = "code=abcdef0123456789&state=" + STATE + "&iss=" + urllib.parse.quote(ISSUER, safe="")
+        callback = REDIRECT + "?" + query
+        for referer in (
+            "https://x/?access_token=%ff",
+            "https://x/?%2561ccess_token=secretvalue",
+        ):
+            with self.subTest(referer=referer):
+                result = cage.audit_callback(callback, expected_state=STATE, expected_issuer=ISSUER, referer=referer)
+                self.assertFalse(result.valid)
+                self.assertIn("PYOAUTHCAGE_SECRET_IN_REFERER", result.codes())
+
+    def test_argparse_error_redacts_secret_assignment(self):
+        secret = "secret-token-123"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                cli.main(["audit-redirect", REDIRECT, REDIRECT, "--policy", "access_token=" + secret])
+        self.assertNotIn(secret, err.getvalue())
+
+    def test_cli_verify_pkce_stdin_allows_one_terminal_newline(self):
+        code, out, err = run_cli(["verify-pkce", "--verifier-stdin", "--challenge", CHALLENGE, "--json"], (VERIFIER + "\n").encode())
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(json.loads(out)["valid"])
+
+    def test_cli_verify_pkce_stdin_preserves_hostile_whitespace(self):
+        for suffix in (" ", "\n\n", "\t"):
+            with self.subTest(suffix=repr(suffix)):
+                code, out, err = run_cli(["verify-pkce", "--verifier-stdin", "--challenge", CHALLENGE, "--json"], (VERIFIER + suffix).encode())
+                self.assertEqual(code, 1)
+                self.assertNotIn(VERIFIER, out + err)
 
 if __name__ == "__main__":
     unittest.main()

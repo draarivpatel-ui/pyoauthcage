@@ -6,7 +6,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from .errors import OAuthCageError
 from .models import OAuthFinding
 from .policy import OAuthPolicy
-from .util import first_unsafe_character, percent_decode
+from .util import SENSITIVE_PARAMETER_NAMES, first_unsafe_character, percent_decode
 from .validation import collect_string_findings
 
 ParameterValues = Dict[str, List[str]]
@@ -21,12 +21,14 @@ def parse_parameter_string(text: object, policy: OAuthPolicy, field: str):
     if not isinstance(text, str):
         findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_INPUT", "high", field + " parameters must be a string", field))
         return {"values": values, "entries": entries, "findings": findings}
-    collect_string_findings(text, field, policy.max_input_length, findings)
+    if not collect_string_findings(text, field, policy.max_input_length, findings):
+        return {"values": values, "entries": entries, "findings": findings}
     if text == "":
         return {"values": values, "entries": entries, "findings": findings}
     pieces = text.split("&")
     if len(pieces) > policy.max_parameter_count:
         findings.append(OAuthFinding("PYOAUTHCAGE_PARAMETER_COUNT_EXCEEDED", "high", field + " exceeds the parameter count limit", field))
+        return {"values": values, "entries": entries, "findings": findings}
     for piece in pieces:
         if piece == "":
             findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_INPUT", "high", field + " contains an empty parameter segment", field))
@@ -65,6 +67,49 @@ def parse_parameter_string(text: object, policy: OAuthPolicy, field: str):
     return {"values": values, "entries": entries, "findings": findings}
 
 
+def decode_percent_layers(text: str, *, plus_as_space: bool = False, max_rounds: int = 16):
+    current = text
+    for _round in range(max_rounds):
+        try:
+            next_value = percent_decode(current, plus_as_space=plus_as_space)
+        except OAuthCageError:
+            return {"text": current, "invalid_encoding": True, "incomplete": False}
+        if next_value == current:
+            return {"text": current, "invalid_encoding": False, "incomplete": False}
+        current = next_value
+    return {"text": current, "invalid_encoding": False, "incomplete": True}
+
+
+def scan_sensitive_query_parameter_names(query: str, *, max_rounds: int = 16):
+    sensitive = False
+    invalid_encoding = False
+    incomplete = False
+    current = query
+    for _round in range(max_rounds):
+        for piece in current.split("&"):
+            raw_name = piece.split("=", 1)[0]
+            if not raw_name:
+                continue
+            try:
+                name = percent_decode(raw_name, plus_as_space=True).lower()
+            except OAuthCageError:
+                invalid_encoding = True
+                continue
+            if name in SENSITIVE_PARAMETER_NAMES or name == "code":
+                sensitive = True
+        try:
+            next_value = percent_decode(current, plus_as_space=True)
+        except OAuthCageError:
+            invalid_encoding = True
+            break
+        if next_value == current:
+            break
+        current = next_value
+    else:
+        incomplete = True
+    return {"sensitive": sensitive, "invalid_encoding": invalid_encoding, "incomplete": incomplete}
+
+
 def parse_parameter_object(input_value: object, policy: OAuthPolicy, field: str):
     findings: List[OAuthFinding] = []
     values: ParameterValues = {}
@@ -75,6 +120,7 @@ def parse_parameter_object(input_value: object, policy: OAuthPolicy, field: str)
     keys = list(input_value.keys())
     if len(keys) > policy.max_parameter_count:
         findings.append(OAuthFinding("PYOAUTHCAGE_PARAMETER_COUNT_EXCEEDED", "high", field + " exceeds the parameter count limit", field))
+        return {"values": values, "entries": entries, "findings": findings}
     for raw_name in keys:
         if not isinstance(raw_name, str) or not raw_name or len(raw_name) > 128:
             findings.append(OAuthFinding("PYOAUTHCAGE_INVALID_INPUT", "high", field + " contains an invalid parameter name", field))

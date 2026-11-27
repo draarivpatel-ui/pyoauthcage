@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -8,8 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def repo_files():
-    skipped = {".git", "build", "dist", "__pycache__"}
-    return [path for path in ROOT.rglob("*") if path.is_file() and not any(part in skipped or part.endswith(".egg-info") for part in path.parts)]
+    try:
+        raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=str(ROOT), stderr=subprocess.DEVNULL)
+        return [ROOT / part for part in raw.decode("utf-8", "surrogateescape").split("\0") if part and (ROOT / part).is_file()]
+    except (OSError, subprocess.CalledProcessError):
+        skipped = {".git", "build", "dist", "__pycache__"}
+        return [path for path in ROOT.rglob("*") if path.is_file() and not any(part in skipped or part.endswith(".egg-info") for part in path.parts)]
 
 
 def text_files():

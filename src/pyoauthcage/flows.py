@@ -6,7 +6,7 @@ from typing import Dict, Iterable, List, Optional
 
 from .errors import OAuthCageError
 from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
-from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, split_url_parameters
+from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, scan_sensitive_query_parameter_names, split_url_parameters
 from .pkce import validate_nonce_shape, validate_pkce_verifier_shape, validate_state_shape, verify_pkce, verify_state
 from .policy import OAuthPolicy, resolve_policy
 from .redirect import analyze_uri, audit_redirect_uri
@@ -205,6 +205,29 @@ def _audit_redirect_value(redirect_uri: object, options: Dict[str, object], poli
         findings.add("PYOAUTHCAGE_FINDINGS_TRUNCATED", "redirect finding output was capped and the audit is failed closed", field, "high")
 
 
+def _audit_authorization_base(base: object, policy: OAuthPolicy, findings: FindingCollector) -> None:
+    if not isinstance(base, str) or not base:
+        findings.add("PYOAUTHCAGE_ENDPOINT_INVALID", "authorization endpoint must be an absolute HTTPS URI", "authorization_endpoint", "critical")
+        return
+    analyzed = analyze_uri(base, policy, "authorization_endpoint")
+    findings.extend(analyzed["findings"])
+    meta = analyzed["meta"]
+    if meta is None or meta["scheme"] != "https":
+        findings.add("PYOAUTHCAGE_ENDPOINT_SCHEME_DENIED", "authorization endpoint must use HTTPS", "authorization_endpoint", "critical")
+
+
+def _audit_callback_base(base: object, options: Dict[str, object], policy: OAuthPolicy, findings: FindingCollector) -> None:
+    if not isinstance(base, str) or not base:
+        findings.add("PYOAUTHCAGE_REDIRECT_INVALID", "callback base must be an absolute redirect URI", "redirect_uri", "critical")
+        return
+    registered = options.get("registered_redirect_uris", options.get("registeredRedirectUris"))
+    if registered is not None:
+        _audit_redirect_value(base, options, policy, findings, "redirect_uri")
+        return
+    analyzed = analyze_uri(base, policy, "redirect_uri")
+    findings.extend(analyzed["findings"])
+
+
 def _validate_issuer_text(value: object, policy: OAuthPolicy, field: str, findings: FindingCollector) -> Optional[str]:
     if not isinstance(value, str) or not value:
         findings.add("PYOAUTHCAGE_ISSUER_INVALID", field + " issuer must be a non-empty string", field, "high")
@@ -237,15 +260,20 @@ def _scan_referer(referer: object, policy: OAuthPolicy, findings: FindingCollect
         findings.add("PYOAUTHCAGE_INVALID_INPUT", "Referer header must be a string", "referer", "high")
         return
     split = split_url_parameters(referer, policy, "referer")
-    sources = []
+    findings.extend(split["findings"])
+    encoded_parts = []
     if split["query"] is not None:
-        sources.append(parse_parameter_string(split["query"], policy, "referer query"))
+        encoded_parts.append(("referer query", split["query"]))
     if split["fragment"] is not None:
-        sources.append(parse_parameter_string(split["fragment"], policy, "referer fragment"))
-    for parsed in sources:
-        for name in parsed["values"]:
-            if str(name).lower() in SECRET_CALLBACK_KEYS or name == "code":
-                findings.add("PYOAUTHCAGE_SECRET_IN_REFERER", "sensitive OAuth material appears in a Referer header", "referer", "critical")
+        encoded_parts.append(("referer fragment", split["fragment"]))
+    for label, encoded in encoded_parts:
+        parsed = parse_parameter_string(encoded, policy, label)
+        findings.extend(parsed["findings"])
+        sensitive_scan = scan_sensitive_query_parameter_names(str(encoded))
+        if sensitive_scan["invalid_encoding"] or sensitive_scan["incomplete"]:
+            findings.add("PYOAUTHCAGE_INVALID_ENCODING", "Referer contains invalid or excessively nested percent encoding", "referer", "high")
+        if sensitive_scan["sensitive"]:
+            findings.add("PYOAUTHCAGE_SECRET_IN_REFERER", "sensitive OAuth material appears in a Referer header", "referer", "critical")
 
 
 def audit_auth_request(input_value: object, policy: object = None, **options: object):
@@ -256,6 +284,8 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
     findings = FindingCollector(resolved.max_findings)
     findings.extend(parsed["findings"])
     values = parsed["values"]
+    if parsed["base"] is not None:
+        _audit_authorization_base(parsed["base"], resolved, findings)
     if parsed["fragment_text"] is not None and len(str(parsed["fragment_text"])) > 0:
         findings.add("PYOAUTHCAGE_RESPONSE_MODE_DENIED", "authorization request URL must not carry response parameters in a fragment", "fragment", "critical")
 
@@ -343,6 +373,8 @@ def audit_callback(
     findings.extend(parsed["findings"])
     values = parsed["values"]
     fragment_values = parsed["fragment_values"]
+    if parsed["base"] is not None:
+        _audit_callback_base(parsed["base"], options, resolved, findings)
 
     if parsed["fragment_text"] is not None:
         findings.add("PYOAUTHCAGE_RESPONSE_MODE_DENIED", "callback uses fragment response mode, which is denied", "fragment", "critical")
@@ -474,7 +506,7 @@ def audit_token_request(
         resolved.name,
         findings,
         {
-            "grant_type": grant_type,
+            "grant_type": grant_type if grant_type in resolved.allowed_grant_types else None,
             "uses_pkce": first_value(values, "code_verifier") is not None,
             "uses_client_secret": has_parameter(values, "client_secret"),
         },

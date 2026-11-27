@@ -17,6 +17,13 @@ from .policy import get_policy
 from .redirect import audit_redirect_uri
 
 
+class SafeArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        safe = neutralize_terminal_text(redact_sensitive_text(str(message)))
+        self.print_usage(sys.stderr)
+        self.exit(2, neutralize_terminal_text(self.prog + ": error: " + safe) + "\n")
+
+
 def _policies() -> tuple:
     return ("strict", "spa", "confidential", "native")
 
@@ -33,7 +40,7 @@ def _print_error(exc: BaseException) -> None:
         if exc.field is not None:
             message += " (field: " + exc.field + ")"
     else:
-        message = type(exc).__name__ + ": " + str(exc)
+        message = type(exc).__name__ + ": operational failure"
     print(neutralize_terminal_text(redact_sensitive_text("pyoauthcage error: " + message)), file=sys.stderr)
 
 
@@ -64,12 +71,12 @@ def _read_bounded_input(path: str, limit: int) -> bytes:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = SafeArgumentParser(
         prog="pyoauthcage",
         description="Audit OAuth 2.0 and OpenID Connect security boundaries without external dependencies.",
     )
     parser.add_argument("--version", action="version", version="pyoauthcage " + __version__)
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command", required=True, parser_class=SafeArgumentParser)
 
     def add_policy_json(sub: argparse.ArgumentParser) -> None:
         sub.add_argument("--policy", choices=_policies(), default="strict", help="security policy preset")
@@ -106,8 +113,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("challenge", nargs="?", help="PKCE code challenge")
     verify.add_argument("--verifier", dest="verifier_option", help="PKCE code verifier")
     verify.add_argument("--challenge", "--code-challenge", dest="challenge_option", help="PKCE code challenge")
-    verify.add_argument("--verifier-stdin", action="store_true", help="read the verifier from bounded stdin without stripping")
-    verify.add_argument("--challenge-stdin", action="store_true", help="read the challenge from bounded stdin without stripping")
+    verify.add_argument("--verifier-stdin", action="store_true", help="read the verifier from bounded stdin with at most one trailing newline removed")
+    verify.add_argument("--challenge-stdin", action="store_true", help="read the challenge from bounded stdin with at most one trailing newline removed")
     verify.add_argument("--method", default="S256", help="PKCE method, normally S256")
     add_policy_json(verify)
 
@@ -162,9 +169,14 @@ def _read_secret_input(limit: int, field: str) -> str:
     if len(data) > limit:
         raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
     try:
-        return data.decode("utf-8", "strict")
+        text = data.decode("utf-8", "strict")
     except UnicodeDecodeError as exc:
         raise OAuthInputError(field + " is not valid UTF-8", code="PYOAUTHCAGE_INVALID_ENCODING", field=field) from exc
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n"):
+        return text[:-1]
+    return text
 
 
 def _select_secret_value(positional: object, option: object, use_stdin: bool, limit: int, field: str) -> object:

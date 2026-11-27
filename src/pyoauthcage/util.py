@@ -7,7 +7,7 @@ import unicodedata
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional, Tuple
 
-from .errors import OAuthCageError, OAuthInputError
+from .errors import OAuthCageError, OAuthInputError, redact_sensitive_text
 
 SENSITIVE_PARAMETER_NAMES = (
     "access_token",
@@ -22,6 +22,19 @@ SENSITIVE_PARAMETER_NAMES = (
 
 BASE64URL_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 UNRESERVED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_MEMORYVIEW_BYTE_FORMATS = frozenset(("B", "b", "c"))
+
+
+def memoryview_is_simple_bytes(value: memoryview) -> bool:
+    return value.ndim == 1 and value.format in _MEMORYVIEW_BYTE_FORMATS and bool(value.contiguous)
+
+
+def copy_memoryview_bounded(value: memoryview, max_bytes: int, field: str) -> bytes:
+    if not memoryview_is_simple_bytes(value):
+        raise OAuthInputError(field + " must be a contiguous one-dimensional byte memoryview", code="PYOAUTHCAGE_INVALID_INPUT", field=field)
+    if value.nbytes > max_bytes:
+        raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
+    return value.tobytes()
 
 
 def freeze_deep(value: Any, _active: Optional[set] = None) -> Any:
@@ -51,7 +64,7 @@ def freeze_deep(value: Any, _active: Optional[set] = None) -> Any:
     if isinstance(value, memoryview):
         if value.nbytes > 65536:
             raise OAuthInputError("binary container exceeds the safe copy limit", code="PYOAUTHCAGE_RESOURCE_LIMIT")
-        return value.tobytes()
+        return copy_memoryview_bounded(value, 65536, "binary container")
     return value
 
 
@@ -128,19 +141,21 @@ def neutralize_terminal_text(value: object, *, max_length: int = 8192) -> str:
 def json_safe(value: Any) -> Any:
     """Convert audit output into deterministic JSON compatible values."""
     if isinstance(value, str):
-        return neutralize_terminal_text(value)
+        return neutralize_terminal_text(redact_sensitive_text(value))
     if isinstance(value, bytes):
         return value[:96].hex()
     if isinstance(value, bytearray):
         return bytes(value[:96]).hex()
     if isinstance(value, memoryview):
+        if not memoryview_is_simple_bytes(value):
+            return "[unsupported memoryview]"
         return value[:96].tobytes().hex()
     if isinstance(value, Mapping):
         result = {}
         for index, (key, item) in enumerate(value.items()):
             if index >= 100:
                 break
-            result[neutralize_terminal_text(str(key), max_length=160)] = json_safe(item)
+            result[neutralize_terminal_text(redact_sensitive_text(str(key)), max_length=160)] = json_safe(item)
         return result
     if isinstance(value, (list, tuple)):
         return [json_safe(item) for item in list(value)[:100]]
@@ -148,7 +163,7 @@ def json_safe(value: Any) -> Any:
         return [json_safe(item) for item in sorted(value, key=repr)[:100]]
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return neutralize_terminal_text(repr(value), max_length=300)
+    return neutralize_terminal_text(redact_sensitive_text(repr(value)), max_length=300)
 
 
 def percent_decode(text: str, *, plus_as_space: bool = False) -> str:
@@ -180,11 +195,11 @@ def percent_decode(text: str, *, plus_as_space: bool = False) -> str:
 
 
 def repeated_chunk_pattern(value: str) -> bool:
-    for width in range(1, 9):
-        if len(value) % width != 0:
-            continue
+    length = len(value)
+    for width in range(1, (length // 2) + 1):
         chunk = value[:width]
-        if all(value[index : index + width] == chunk for index in range(width, len(value), width)):
+        repeats = (length + width - 1) // width
+        if (chunk * repeats)[:length] == value:
             return True
     return False
 
@@ -254,12 +269,19 @@ def bounded_text_input(data: object, *, max_bytes: int, field: str) -> str:
     """Return bounded text from str or binary input without pre-copy overflow.
 
     For bytearray and memoryview, the byte budget is checked before copying or
-    decoding. memoryview uses nbytes because element count is not byte count.
+    decoding. memoryview uses nbytes because element count is not byte count,
+    and only contiguous one-dimensional byte-format views are accepted.
     """
     if isinstance(data, str):
         if len(data) == 0:
             raise OAuthInputError(field + " must not be empty", code="PYOAUTHCAGE_INVALID_INPUT", field=field)
         if len(data) > max_bytes:
+            raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
+        try:
+            encoded_size = len(data.encode("utf-8", "strict"))
+        except UnicodeEncodeError as exc:
+            raise OAuthInputError(field + " contains an unpaired surrogate", code="PYOAUTHCAGE_UNPAIRED_SURROGATE", field=field) from exc
+        if encoded_size > max_bytes:
             raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
         return data
     if isinstance(data, bytes):
@@ -271,10 +293,8 @@ def bounded_text_input(data: object, *, max_bytes: int, field: str) -> str:
             raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
         raw = bytes(data)
     elif isinstance(data, memoryview):
-        size = data.nbytes
-        if size > max_bytes:
-            raise OAuthInputError(field + " exceeds the configured byte limit", code="PYOAUTHCAGE_INPUT_TOO_LONG", field=field)
-        raw = data.tobytes()
+        raw = copy_memoryview_bounded(data, max_bytes, field)
+        size = len(raw)
     else:
         raise OAuthInputError(field + " must be text, bytes, bytearray, or memoryview", code="PYOAUTHCAGE_INVALID_INPUT", field=field)
     if size == 0:
