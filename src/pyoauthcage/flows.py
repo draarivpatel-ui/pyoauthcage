@@ -397,7 +397,7 @@ def audit_callback(
     if state is None:
         if resolved.require_state:
             findings.add("PYOAUTHCAGE_STATE_REQUIRED", "authorization callback requires state for CSRF protection", "state", "critical")
-    elif isinstance(expected_state, str):
+    elif isinstance(expected_state, str) and expected_state != "":
         try:
             verify_state(expected_state, state, resolved.min_state_length)
         except Exception as shape_error:
@@ -405,6 +405,8 @@ def audit_callback(
             findings.add(shaped.code, shaped.message, "state", "critical" if shaped.code == "PYOAUTHCAGE_STATE_MISMATCH" else "high")
     else:
         _validate_shape(lambda value: validate_state_shape(value, resolved.min_state_length), state, "state", findings, "PYOAUTHCAGE_STATE_INVALID")
+        if resolved.require_state:
+            findings.add("PYOAUTHCAGE_STATE_EXPECTED_REQUIRED", "a non-empty expected state is required to bind the callback to the original authorization request", "expected_state", "critical")
 
     nonce = first_value(values, "nonce")
     if nonce is not None:
@@ -480,12 +482,15 @@ def audit_token_request(
         else:
             _audit_redirect_value(redirect_uri, options, resolved, findings, "redirect_uri")
         verifier = first_value(values, "code_verifier")
+        has_expected_challenge = isinstance(expected_code_challenge, str) and expected_code_challenge != ""
+        if resolved.require_pkce and not has_expected_challenge:
+            findings.add("PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED", "a non-empty expected S256 code challenge is required to bind the PKCE verifier to the original authorization request", "expected_code_challenge", "critical")
         if verifier is None:
             if resolved.require_pkce:
                 findings.add("PYOAUTHCAGE_PKCE_REQUIRED", "authorization code token request requires a PKCE verifier", "code_verifier", "critical")
         else:
             _validate_shape(validate_pkce_verifier_shape, verifier, "code_verifier", findings, "PYOAUTHCAGE_PKCE_INVALID_VERIFIER")
-            if isinstance(expected_code_challenge, str):
+            if has_expected_challenge:
                 try:
                     verify_pkce(verifier, expected_code_challenge, code_challenge_method, resolved)
                 except Exception as pkce_error:

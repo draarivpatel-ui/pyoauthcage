@@ -84,7 +84,11 @@ if not result.valid:
         print(finding.code, finding.field, finding.message)
 ```
 
-The callback audit rejects duplicate parameters such as `?code=a&code=b`, missing `state`, issuer mismatch, fragment response modes, token material in fragments, and secret material in Referer URLs.
+The callback audit rejects duplicate parameters such as `?code=a&code=b`, missing `state`, issuer mismatch, fragment response modes, token material in fragments, and secret material in Referer URLs. Under the default policy, a callback that contains `state` must be audited with the exact non-empty `expected_state` from the original authorization request. Omitting it or passing an empty value produces the critical `PYOAUTHCAGE_STATE_EXPECTED_REQUIRED` finding and an invalid result. Shape-only state validation is available only through an explicit policy opt out with `require_state=False`.
+
+## Token request PKCE binding
+
+`audit_token_request` must receive the original non-empty S256 challenge as `expected_code_challenge` for an authorization-code token request under the default policy. Omitting it or passing an empty value produces the critical `PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED` finding and an invalid result, even when the verifier itself has valid syntax. Shape-only verifier validation is available only through an explicit policy opt out with `require_pkce=False`.
 
 ## Discovery and endpoint validation
 

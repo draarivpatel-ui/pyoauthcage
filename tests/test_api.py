@@ -316,8 +316,40 @@ class PublicApiTests(unittest.TestCase):
         self.assertFalse(result.valid)
         self.assertIn("PYOAUTHCAGE_STATE_REQUIRED", result.codes())
 
+    def test_callback_missing_expected_state_fails_closed(self):
+        state = good_state()
+        for expected in (None, ""):
+            with self.subTest(expected=expected):
+                kwargs = {"expected_issuer": ISSUER}
+                if expected is not None:
+                    kwargs["expected_state"] = expected
+                result = cage.audit_callback(valid_callback(state), **kwargs)
+                self.assertFalse(result.valid, result.to_dict())
+                self.assertIn("PYOAUTHCAGE_STATE_EXPECTED_REQUIRED", result.codes())
+
+    def test_callback_state_shape_check_requires_explicit_policy_opt_out(self):
+        state = good_state()
+        policy = cage.STRICT_POLICY.with_overrides(require_state=False)
+        result = cage.audit_callback(valid_callback(state), policy=policy, expected_issuer=ISSUER)
+        self.assertTrue(result.valid, result.to_dict())
+
     def test_token_request_valid(self):
         result = cage.audit_token_request(valid_token_body(), expected_code_challenge=RFC_CHALLENGE, registered_redirect_uris=[REDIRECT])
+        self.assertTrue(result.valid, result.to_dict())
+
+    def test_token_request_missing_expected_code_challenge_fails_closed(self):
+        for expected in (None, ""):
+            with self.subTest(expected=expected):
+                kwargs = {"registered_redirect_uris": [REDIRECT]}
+                if expected is not None:
+                    kwargs["expected_code_challenge"] = expected
+                result = cage.audit_token_request(valid_token_body(), **kwargs)
+                self.assertFalse(result.valid, result.to_dict())
+                self.assertIn("PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED", result.codes())
+
+    def test_token_request_pkce_shape_check_requires_explicit_policy_opt_out(self):
+        policy = cage.STRICT_POLICY.with_overrides(require_pkce=False)
+        result = cage.audit_token_request(valid_token_body(), policy=policy, registered_redirect_uris=[REDIRECT])
         self.assertTrue(result.valid, result.to_dict())
 
     def test_token_request_rejects_ropc(self):
