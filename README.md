@@ -90,6 +90,8 @@ The callback audit rejects duplicate parameters such as `?code=a&code=b`, missin
 
 `audit_token_request` must receive the original non-empty S256 challenge as `expected_code_challenge` for an authorization-code token request under the default policy. Omitting it or passing an empty value produces the critical `PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED` finding and an invalid result, even when the verifier itself has valid syntax. Shape-only verifier validation is available only through an explicit policy opt out with `require_pkce=False`.
 
+Pass the request body as form encoded text or as a mapping, not as a URL. A challenge you pass is always enforced, also when the policy makes PKCE optional.
+
 ## Discovery and endpoint validation
 
 ```python

@@ -6,7 +6,7 @@ import re
 from typing import Dict, List, Optional
 
 _NUMERIC_DECIMAL = re.compile(r"^[0-9]+$")
-_NUMERIC_HEX = re.compile(r"^0[xX][0-9A-Fa-f]+$")
+_NUMERIC_HEX = re.compile(r"^0[xX][0-9A-Fa-f]*$")
 _NUMERIC_OCTAL = re.compile(r"^0[0-7]+$")
 
 
@@ -25,7 +25,8 @@ def _parse_numeric_token(token: str) -> Optional[Dict[str, object]]:
     if kind is None:
         return None
     if kind == "hex":
-        value = int(token[2:], 16)
+        # WHATWG URL reads a bare "0x" as zero.
+        value = int(token[2:] or "0", 16)
     elif kind == "octal":
         value = int(token, 8)
     else:
@@ -45,15 +46,26 @@ def parse_ipv4_like(text: object) -> Optional[Dict[str, object]]:
     """Parse dotted and legacy integer IPv4 forms while labeling ambiguity."""
     if not isinstance(text, str) or not text or len(text) > 255 or any(char.isspace() for char in text) or "%" in text:
         return None
+    # Browsers read a host as IPv4 only when its last label is a number, so
+    # "1.eu.auth.example.com" is an ordinary name and "a.0x7f" is not.
+    last = text.rstrip(".").rsplit(".", 1)[-1]
     if text.endswith("."):
-        prefix = text[:-1]
-        if prefix and all(_numeric_token_kind(piece) is not None for piece in prefix.split(".") if piece):
+        if len(text) > 1 and (last == "" or _numeric_token_kind(last) is not None):
             return {"valid": False, "numeric_like": True, "obfuscated": True, "reason": "trailing-dot"}
-        return None
+        return parse_ipv4_like(text[:-1])
     pieces = text.split(".")
-    if len(pieces) < 1 or len(pieces) > 4 or any(piece == "" for piece in pieces):
-        if any(_numeric_token_kind(piece) is not None for piece in pieces):
-            return {"valid": False, "numeric_like": True, "obfuscated": True, "reason": "malformed-numeric"}
+    numeric = [_numeric_token_kind(piece) is not None for piece in pieces]
+    # A whole address inside a name, as in "127.0.0.1.example.com", stays refused:
+    # wildcard DNS services answer such a name with that address.
+    holds_address = any(all(numeric[start : start + 4]) for start in range(len(pieces) - 3))
+    empty_label = any(piece == "" for piece in pieces)
+    if (
+        (numeric[-1] and (len(pieces) > 4 or not all(numeric)))
+        or (holds_address and len(pieces) > 4)
+        or (empty_label and any(numeric))
+    ):
+        return {"valid": False, "numeric_like": True, "obfuscated": True, "reason": "malformed-numeric"}
+    if len(pieces) > 4 or empty_label:
         return None
     kinds = [_numeric_token_kind(piece) for piece in pieces]
     if any(kind is None for kind in kinds):
