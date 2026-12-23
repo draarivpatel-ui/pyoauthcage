@@ -6,7 +6,7 @@ from typing import Dict, Iterable, List, Optional
 
 from .errors import OAuthCageError
 from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
-from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, scan_sensitive_query_parameter_names, split_url_parameters
+from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, parse_parameters, scan_sensitive_query_parameter_names, split_url_parameters
 from .pkce import validate_nonce_shape, validate_pkce_verifier_shape, validate_state_shape, verify_pkce, verify_state
 from .policy import OAuthPolicy, resolve_policy
 from .redirect import analyze_uri, audit_redirect_uri
@@ -135,6 +135,7 @@ def _validate_scope(scope: Optional[str], options: Dict[str, object], policy: OA
             allowed = set(str(item) for item in explicit_allowed)  # type: ignore[union-attr]
         except TypeError:
             allowed = set()
+            findings.add("PYOAUTHCAGE_SCOPE_INVALID", "allowed scopes must be a string or a list of strings", field, "high")
     if allowed:
         for token in tokens:
             if token not in allowed:
@@ -143,18 +144,26 @@ def _validate_scope(scope: Optional[str], options: Dict[str, object], policy: OA
     denied = set(policy.denied_scopes)
     if explicit_denied is not None:
         if isinstance(explicit_denied, str):
-            denied.add(explicit_denied)
+            denied.update(piece for piece in explicit_denied.split(" ") if piece)
         else:
             try:
+                if isinstance(explicit_denied, (bytes, bytearray)):
+                    raise TypeError
                 denied.update(str(item) for item in explicit_denied)  # type: ignore[union-attr]
             except TypeError:
-                pass
+                findings.add("PYOAUTHCAGE_SCOPE_INVALID", "denied scopes must be a string or a list of strings", field, "high")
     for token in tokens:
         if token in denied:
             findings.add("PYOAUTHCAGE_SCOPE_DENIED", "scope token is explicitly denied", field, "critical")
     requested_text = options.get("requested_scope", options.get("expected_scope", options.get("requestedScope", options.get("expectedScope"))))
-    if isinstance(requested_text, str):
-        requested = set(piece for piece in requested_text.split(" ") if piece)
+    if requested_text is not None:
+        requested = set()
+        if isinstance(requested_text, str):
+            requested.update(piece for piece in requested_text.split(" ") if piece)
+        elif isinstance(requested_text, (list, tuple, set, frozenset)):
+            requested.update(piece for piece in requested_text if isinstance(piece, str))
+        else:
+            findings.add("PYOAUTHCAGE_SCOPE_INVALID", "requested scope must be a string or a list of strings", field, "high")
         for token in tokens:
             if token not in requested:
                 findings.add("PYOAUTHCAGE_SCOPE_ESCALATION", "returned scope exceeds the originally requested scope", field, "critical")
@@ -301,7 +310,7 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
 
     _validate_client_id(values, findings, True, "authorization request")
     redirect_uri = first_value(values, "redirect_uri")
-    if redirect_uri is None:
+    if not redirect_uri:
         findings.add("PYOAUTHCAGE_REDIRECT_INVALID", "authorization request requires redirect_uri", "redirect_uri", "high")
     else:
         _audit_redirect_value(redirect_uri, options, resolved, findings, "redirect_uri")
@@ -334,7 +343,7 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
     if request_uri is not None and _REQUEST_URI_SHAPE.match(request_uri) is None:
         findings.add("PYOAUTHCAGE_REQUEST_URI_INVALID", "request_uri must be a bounded opaque URN", "request_uri", "high")
     response_mode = first_value(values, "response_mode")
-    if response_mode == "fragment":
+    if response_mode in ("fragment", "fragment.jwt"):
         findings.add("PYOAUTHCAGE_RESPONSE_MODE_DENIED", "fragment response mode is denied", "response_mode", "critical")
     _scan_sensitive_keys(values, "authorization request", findings, False)
 
@@ -395,7 +404,7 @@ def audit_callback(
 
     state = first_value(values, "state")
     if state is None:
-        if resolved.require_state:
+        if resolved.require_state or (isinstance(expected_state, str) and expected_state != ""):
             findings.add("PYOAUTHCAGE_STATE_REQUIRED", "authorization callback requires state for CSRF protection", "state", "critical")
     elif isinstance(expected_state, str) and expected_state != "":
         try:
@@ -455,10 +464,16 @@ def audit_token_request(
         expected_code_challenge = options.get("expectedCodeChallenge")
     if registered_redirect_uris is not None:
         options["registered_redirect_uris"] = registered_redirect_uris
-    parsed = _parse_input(input_value, resolved, "token request")
+    # A request body is not a URL: "?" and "#" in it are ordinary data.
+    parsed = parse_parameters(input_value, resolved, "token request")
     findings = FindingCollector(resolved.max_findings)
     findings.extend(parsed["findings"])
     values = parsed["values"]
+    if isinstance(input_value, str):
+        # A URL given by mistake would hide its first query parameter.
+        first_name = input_value.partition("&")[0].partition("=")[0]
+        if any(mark in first_name for mark in "?#/"):
+            findings.add("PYOAUTHCAGE_INVALID_INPUT", "token request must be a form body, not a URL", "token request", "high")
 
     grant_type = first_value(values, "grant_type")
     if grant_type is None:
@@ -477,7 +492,7 @@ def audit_token_request(
         if code is None or len(code) < resolved.min_authorization_code_length or len(code) > resolved.max_authorization_code_length or _VISIBLE_ASCII.match(code) is None:
             findings.add("PYOAUTHCAGE_CALLBACK_CODE_INVALID", "authorization code must be bounded visible ASCII", "code", "high")
         redirect_uri = first_value(values, "redirect_uri")
-        if redirect_uri is None:
+        if not redirect_uri:
             findings.add("PYOAUTHCAGE_REDIRECT_INVALID", "authorization code token request requires redirect_uri", "redirect_uri", "high")
         else:
             _audit_redirect_value(redirect_uri, options, resolved, findings, "redirect_uri")
@@ -486,7 +501,7 @@ def audit_token_request(
         if resolved.require_pkce and not has_expected_challenge:
             findings.add("PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED", "a non-empty expected S256 code challenge is required to bind the PKCE verifier to the original authorization request", "expected_code_challenge", "critical")
         if verifier is None:
-            if resolved.require_pkce:
+            if resolved.require_pkce or has_expected_challenge:
                 findings.add("PYOAUTHCAGE_PKCE_REQUIRED", "authorization code token request requires a PKCE verifier", "code_verifier", "critical")
         else:
             _validate_shape(validate_pkce_verifier_shape, verifier, "code_verifier", findings, "PYOAUTHCAGE_PKCE_INVALID_VERIFIER")

@@ -8,7 +8,7 @@ from .errors import OAuthCageError, redact_sensitive_text
 from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
 from .network import canonical_ipv6, parse_ipv4_like
 from .params import decode_percent_layers, scan_sensitive_query_parameter_names
-from .policy import OAuthPolicy, create_oauth_policy, resolve_policy
+from .policy import OAuthPolicy, resolve_policy
 from .util import UNRESERVED_CHARS, first_unsafe_character, freeze_deep, reject_unknown_options
 from .validation import collect_string_findings
 
@@ -328,7 +328,7 @@ def _effective_policy(policy: object, options: Dict[str, object]) -> OAuthPolicy
         elif camel in options:
             patch[key] = options[camel]
     if patch:
-        return create_oauth_policy(base.name, patch)
+        return base.with_overrides(**patch)
     return base
 
 

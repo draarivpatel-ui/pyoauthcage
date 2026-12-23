@@ -23,6 +23,13 @@ ENDPOINT_KEYS = (
     "pushed_authorization_request_endpoint",
     "introspection_endpoint",
     "end_session_endpoint",
+    "registration_endpoint",
+    "device_authorization_endpoint",
+    "backchannel_authentication_endpoint",
+    "check_session_iframe",
+    "federation_registration_endpoint",
+    "signed_jwks_uri",
+    "status_list_aggregation_endpoint",
 )
 REQUIRED_ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
 ASYMMETRIC_ALGORITHMS = frozenset(
@@ -375,6 +382,8 @@ def _audit_flow_metadata(document: Mapping[str, object], findings: FindingCollec
     grants = document.get("grant_types_supported")
     if isinstance(grants, list) and "password" in grants:
         findings.add("PYOAUTHCAGE_DISCOVERY_INSECURE_FLOW", "discovery document advertises the resource owner password credentials grant", "grant_types_supported", "critical")
+    if isinstance(grants, list) and "implicit" in grants:
+        findings.add("PYOAUTHCAGE_DISCOVERY_INSECURE_FLOW", "discovery document advertises the implicit grant", "grant_types_supported", "critical")
 
 
 def _audit_pkce_metadata(document: Mapping[str, object], policy: OAuthPolicy, findings: FindingCollector) -> None:
@@ -515,6 +524,18 @@ def audit_discovery_metadata(input_value: object, expected_issuer: object = None
         if issuer_canonical is not None and expected_canonical is not None and issuer_canonical != expected_canonical:
             findings.add("PYOAUTHCAGE_DISCOVERY_ISSUER_MISMATCH", "discovery issuer does not exactly match the expected issuer", "issuer", "critical")
 
+        aliases = document.get("mtls_endpoint_aliases")
+        if isinstance(aliases, Mapping):
+            for key, value in aliases.items():
+                if key not in ENDPOINT_KEYS or value is None:
+                    continue
+                label = "mtls_endpoint_aliases." + key
+                if isinstance(value, str):
+                    _copy_endpoint_findings(audit_endpoint_url(value, resolved), label, findings)
+                else:
+                    findings.add("PYOAUTHCAGE_ENDPOINT_INVALID", "discovery endpoint must be a string", label, "high")
+        elif aliases is not None:
+            findings.add("PYOAUTHCAGE_DISCOVERY_INVALID_DOCUMENT", "mtls_endpoint_aliases must be an object", "mtls_endpoint_aliases", "high")
         for key in ENDPOINT_KEYS:
             value = document.get(key)
             required = key in REQUIRED_ENDPOINT_KEYS
