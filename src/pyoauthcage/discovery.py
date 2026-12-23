@@ -107,7 +107,7 @@ def _endpoint_parts(input_value: str, field: str, findings: FindingCollector) ->
         else:
             host = authority
     if port is not None:
-        if not port.isdigit() or len(port) > 5 or int(port or "0") > 65535 or int(port or "0") == 0:
+        if not (port.isascii() and port.isdigit()) or len(port) > 5 or int(port or "0") > 65535 or int(port or "0") == 0:
             findings.add("PYOAUTHCAGE_ENDPOINT_PORT_DENIED", field + " contains an invalid port", field, "high")
             port = None
         else:

@@ -227,6 +227,14 @@ class RedirectMatrixTests(unittest.TestCase):
                 self.assertFalse(result.valid)
                 self.assertIsNone(result.uri)
 
+    def test_redirect_port_must_be_ascii_digits(self):
+        for port in ("\uff18\uff10", "\u0665", "\u00b9"):
+            with self.subTest(port=port):
+                candidate = "http://127.0.0.1:" + port + "/callback"
+                result = cage.audit_redirect_uri(candidate, ["http://127.0.0.1/callback"], cage.NATIVE_POLICY)
+                self.assertFalse(result.valid)
+                self.assertIn("PYOAUTHCAGE_REDIRECT_PORT_INVALID", result.codes())
+
 
 add_matrix_tests(RedirectMatrixTests, "dangerous", dangerous_cases, audit_case)
 add_matrix_tests(RedirectMatrixTests, "control", control_cases, audit_case)

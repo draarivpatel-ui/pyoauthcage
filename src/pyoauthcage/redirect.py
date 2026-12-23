@@ -75,7 +75,7 @@ def _parse_authority(before_query: str, field: str, findings: List[OAuthFinding]
         findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_HOST_INVALID", "high", field + " has an empty host", field))
     port: Optional[str] = None
     if port_text is not None:
-        if not port_text.isdigit() or len(port_text) > 5 or int(port_text or "0") > 65535 or int(port_text or "0") == 0:
+        if not (port_text.isascii() and port_text.isdigit()) or len(port_text) > 5 or int(port_text or "0") > 65535 or int(port_text or "0") == 0:
             findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_PORT_INVALID", "high", field + " has an invalid port", field))
         else:
             port = str(int(port_text))
