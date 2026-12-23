@@ -207,7 +207,7 @@ class OAuthPolicy(_PolicyBase):
             lowercase = field in {"allowed_redirect_schemes", "allowed_custom_schemes"}
             values[field] = _string_tuple(values[field], field, lowercase=lowercase)
         for port in values["allowed_endpoint_ports"]:
-            if not port.isdigit() or int(port) < 1 or int(port) > 65535:
+            if not (port.isascii() and port.isdigit()) or int(port) < 1 or int(port) > 65535:
                 raise OAuthPolicyError("policy endpoint port is invalid", field="allowed_endpoint_ports")
         if values["allow_localhost_http"] and not values["allow_loopback_http"]:
             raise OAuthPolicyError("localhost HTTP cannot be enabled without loopback HTTP", field="allow_localhost_http")

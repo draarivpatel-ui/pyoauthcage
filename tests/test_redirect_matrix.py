@@ -198,6 +198,43 @@ class RedirectMatrixTests(unittest.TestCase):
         result = cage.audit_redirect_uri(uri, [uri], policy)
         self.assertTrue(result.valid, result.to_dict())
 
+    def test_loopback_ip_redirect_allows_any_request_port(self):
+        for registered, candidate in (
+            ("http://127.0.0.1/callback", "http://127.0.0.1:51004/callback"),
+            ("http://127.0.0.1:8080/callback", "http://127.0.0.1:51004/callback"),
+            ("http://[::1]/callback", "http://[::1]:51004/callback"),
+            ("http://127.0.0.1:8080/callback?x=1", "http://127.0.0.1/callback?x=1"),
+        ):
+            with self.subTest(candidate=candidate):
+                result = cage.audit_redirect_uri(candidate, [registered], cage.NATIVE_POLICY)
+                self.assertTrue(result.valid, result.to_dict())
+                self.assertEqual(result.uri, candidate)
+
+    def test_loopback_port_freedom_keeps_host_path_and_policy_exact(self):
+        cases = (
+            ("http://127.0.0.1/callback", "http://127.0.0.1:51004/other", cage.NATIVE_POLICY),
+            ("http://127.0.0.1/callback", "http://[::1]:51004/callback", cage.NATIVE_POLICY),
+            ("http://[::1]/callback", "http://127.0.0.1:51004/callback", cage.NATIVE_POLICY),
+            ("http://127.0.0.1/callback", "http://127.0.0.1:51004/callback?x=1", cage.NATIVE_POLICY),
+            ("https://client.example/callback", "https://client.example:8443/callback", cage.NATIVE_POLICY),
+            ("http://127.0.0.1/callback", "http://127.0.0.1:51004/callback", cage.STRICT_POLICY),
+        )
+        localhost_policy = cage.NATIVE_POLICY.with_overrides(allow_localhost_http=True)
+        cases += (("http://localhost/callback", "http://localhost:51004/callback", localhost_policy),)
+        for registered, candidate, policy in cases:
+            with self.subTest(candidate=candidate, policy=policy.name):
+                result = cage.audit_redirect_uri(candidate, [registered], policy)
+                self.assertFalse(result.valid)
+                self.assertIsNone(result.uri)
+
+    def test_redirect_port_must_be_ascii_digits(self):
+        for port in ("\uff18\uff10", "\u0665", "\u00b9"):
+            with self.subTest(port=port):
+                candidate = "http://127.0.0.1:" + port + "/callback"
+                result = cage.audit_redirect_uri(candidate, ["http://127.0.0.1/callback"], cage.NATIVE_POLICY)
+                self.assertFalse(result.valid)
+                self.assertIn("PYOAUTHCAGE_REDIRECT_PORT_INVALID", result.codes())
+
 
 add_matrix_tests(RedirectMatrixTests, "dangerous", dangerous_cases, audit_case)
 add_matrix_tests(RedirectMatrixTests, "control", control_cases, audit_case)

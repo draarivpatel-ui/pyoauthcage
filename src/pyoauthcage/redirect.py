@@ -75,7 +75,7 @@ def _parse_authority(before_query: str, field: str, findings: List[OAuthFinding]
         findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_HOST_INVALID", "high", field + " has an empty host", field))
     port: Optional[str] = None
     if port_text is not None:
-        if not port_text.isdigit() or len(port_text) > 5 or int(port_text or "0") > 65535 or int(port_text or "0") == 0:
+        if not (port_text.isascii() and port_text.isdigit()) or len(port_text) > 5 or int(port_text or "0") > 65535 or int(port_text or "0") == 0:
             findings.append(OAuthFinding("PYOAUTHCAGE_REDIRECT_PORT_INVALID", "high", field + " has an invalid port", field))
         else:
             port = str(int(port_text))
@@ -278,6 +278,29 @@ def analyze_uri(input_value: object, policy: OAuthPolicy, field: str = "redirect
     return {"canonical": canonical, "meta": meta, "findings": findings}
 
 
+def _loopback_ip_without_port(analyzed: Mapping[str, object]) -> Optional[str]:
+    """Return an http loopback IP redirect URI without its port, else None.
+
+    RFC 8252 section 7.3 and RFC 9700 section 4.1.3 require any port for
+    loopback IP redirect URIs of native apps. Host, path and query stay exact.
+    """
+    canonical = analyzed["canonical"]
+    meta = analyzed["meta"]
+    if canonical is None or meta is None or meta["scheme"] != "http" or not meta["loopback"]:
+        return None
+    if meta["host_kind"] == "ipv4":
+        head = "http://127.0.0.1"
+    elif meta["host_kind"] == "ipv6":
+        head = "http://[::1]"
+    else:
+        return None
+    with_port = head if meta["port"] is None else head + ":" + str(meta["port"])
+    text = str(canonical)
+    if not text.startswith(with_port):
+        return None
+    return head + text[len(with_port) :]
+
+
 def _normalize_registered(value: object) -> List[str]:
     if isinstance(value, str):
         return [value]
@@ -336,15 +359,22 @@ def audit_redirect_uri(candidate: object, registered_redirect_uris: object = Non
     analyzed_candidate = analyze_uri(candidate, effective, "redirect_uri")
     collector.extend(analyzed_candidate["findings"])  # type: ignore[arg-type]
     canonical_registered: List[str] = []
+    loopback_registered: List[str] = []
     for item in registered_list:
         analyzed = analyze_uri(item, effective, "registered_redirect_uri")
         for finding in analyzed["findings"]:  # type: ignore[union-attr]
             collector.add(finding.code, "registered redirect URI is unsafe: " + finding.message, "registered_redirect_uris", finding.severity)
         if analyzed["canonical"] is not None and not has_blocking_findings(analyzed["findings"]):  # type: ignore[arg-type]
             canonical_registered.append(str(analyzed["canonical"]))
+            portless = _loopback_ip_without_port(analyzed)
+            if portless is not None:
+                loopback_registered.append(portless)
     candidate_canonical = analyzed_candidate["canonical"]
     candidate_blocking = has_blocking_findings(analyzed_candidate["findings"])  # type: ignore[arg-type]
     matched = candidate_canonical is not None and candidate_canonical in canonical_registered
+    if not matched and effective.allow_loopback_http:
+        candidate_portless = _loopback_ip_without_port(analyzed_candidate)
+        matched = candidate_portless is not None and candidate_portless in loopback_registered
     if not matched and canonical_registered:
         collector.add("PYOAUTHCAGE_REDIRECT_MISMATCH", "redirect URI does not exactly match a registered canonical URI", "redirect_uri", "critical")
     safe_candidate = not candidate_blocking

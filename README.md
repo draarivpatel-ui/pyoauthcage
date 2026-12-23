@@ -7,7 +7,7 @@ The library never performs network access. Discovery documents and endpoint URLs
 ## Security capabilities
 
 - Redirect URI firewall with canonical RFC 3986 exact matching. No prefix matching, wildcard host matching, fragment acceptance, userinfo acceptance, path traversal acceptance, backslash confusion, or open redirect behavior.
-- RFC 8252 aware native redirect rules. HTTP is accepted only for exact `127.0.0.1` or `[::1]` loopback redirects when `allow_loopback_http` is enabled. `localhost` remains rejected unless independently enabled.
+- RFC 8252 aware native redirect rules. HTTP is accepted only for exact `127.0.0.1` or `[::1]` loopback redirects when `allow_loopback_http` is enabled. For those loopback IP redirects the port may differ from the registered one, as RFC 8252 section 7.3 requires; scheme, host, path and query must still match exactly. `localhost` remains rejected unless independently enabled, and its port is always matched exactly. The server must still check that the token request names the same redirect URI as the authorization request.
 - RFC 7636 PKCE generation and verification. Presets accept S256 only and reject plain PKCE downgrade attempts. Verification uses `hmac.compare_digest`.
 - High entropy state and nonce generation with strict shape, entropy length, predictability, whitespace, ASCII, and constant-time equality checks.
 - Authorization request, callback, and token request audits that reject implicit and hybrid token flows, ROPC, missing PKCE, missing state, fragment response modes, duplicate parameters, malformed scopes, and scope escalation.
@@ -119,7 +119,7 @@ Presets are immutable and tuple-backed:
 - `STRICT_POLICY`: default high assurance policy for server-side clients.
 - `SPA_POLICY`: public browser client policy without client secrets.
 - `CONFIDENTIAL_POLICY`: confidential client policy that requires pushed authorization requests.
-- `NATIVE_POLICY`: native application policy with exact loopback HTTP redirects enabled and client secrets disabled.
+- `NATIVE_POLICY`: native application policy with HTTP redirects to loopback IP addresses enabled, any port and client secrets disabled.
 
 ```python
 from pyoauthcage import NATIVE_POLICY, get_policy
