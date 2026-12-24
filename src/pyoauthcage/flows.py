@@ -126,6 +126,7 @@ def _validate_scope(scope: Optional[str], options: Dict[str, object], policy: OA
     if len(set(tokens)) != len(tokens):
         findings.add("PYOAUTHCAGE_SCOPE_INVALID", "scope contains duplicate tokens", field, "high")
     explicit_allowed = options.get("allowed_scopes", options.get("allowedScopes"))
+    restricted = explicit_allowed is not None or bool(policy.allowed_scopes)
     if explicit_allowed is None:
         allowed = set(policy.allowed_scopes)
     elif isinstance(explicit_allowed, str):
@@ -136,7 +137,7 @@ def _validate_scope(scope: Optional[str], options: Dict[str, object], policy: OA
         except TypeError:
             allowed = set()
             findings.add("PYOAUTHCAGE_SCOPE_INVALID", "allowed scopes must be a string or a list of strings", field, "high")
-    if allowed:
+    if restricted:
         for token in tokens:
             if token not in allowed:
                 findings.add("PYOAUTHCAGE_SCOPE_DENIED", "scope token is outside the configured allowlist", field, "high")
@@ -404,9 +405,9 @@ def audit_callback(
 
     state = first_value(values, "state")
     if state is None:
-        if resolved.require_state or (isinstance(expected_state, str) and expected_state != ""):
+        if resolved.require_state or expected_state is not None:
             findings.add("PYOAUTHCAGE_STATE_REQUIRED", "authorization callback requires state for CSRF protection", "state", "critical")
-    elif isinstance(expected_state, str) and expected_state != "":
+    elif expected_state is not None and expected_state != "":
         try:
             verify_state(expected_state, state, resolved.min_state_length)
         except Exception as shape_error:
@@ -414,7 +415,7 @@ def audit_callback(
             findings.add(shaped.code, shaped.message, "state", "critical" if shaped.code == "PYOAUTHCAGE_STATE_MISMATCH" else "high")
     else:
         _validate_shape(lambda value: validate_state_shape(value, resolved.min_state_length), state, "state", findings, "PYOAUTHCAGE_STATE_INVALID")
-        if resolved.require_state:
+        if resolved.require_state or expected_state is not None:
             findings.add("PYOAUTHCAGE_STATE_EXPECTED_REQUIRED", "a non-empty expected state is required to bind the callback to the original authorization request", "expected_state", "critical")
 
     nonce = first_value(values, "nonce")
@@ -426,11 +427,11 @@ def audit_callback(
         if resolved.require_issuer_in_callback:
             findings.add("PYOAUTHCAGE_ISSUER_REQUIRED", "RFC 9207 issuer parameter is required on the callback", "iss", "critical")
     elif not isinstance(expected_issuer, str) or expected_issuer == "":
-        if resolved.require_issuer_in_callback:
+        if resolved.require_issuer_in_callback or expected_issuer is not None:
             findings.add("PYOAUTHCAGE_ISSUER_EXPECTED_REQUIRED", "an expected issuer is required to validate RFC 9207 iss", "expected_issuer", "critical")
     else:
         _compare_issuer(issuer, expected_issuer, resolved, findings)
-    if issuer is None and isinstance(expected_issuer, str) and not resolved.require_issuer_in_callback:
+    if issuer is None and expected_issuer is not None and not resolved.require_issuer_in_callback:
         findings.add("PYOAUTHCAGE_ISSUER_REQUIRED", "issuer validation was configured but no iss value was returned", "iss", "high")
 
     _validate_scope(first_value(values, "scope"), options, resolved, findings, "scope")
@@ -498,7 +499,7 @@ def audit_token_request(
             _audit_redirect_value(redirect_uri, options, resolved, findings, "redirect_uri")
         verifier = first_value(values, "code_verifier")
         has_expected_challenge = isinstance(expected_code_challenge, str) and expected_code_challenge != ""
-        if resolved.require_pkce and not has_expected_challenge:
+        if (resolved.require_pkce or expected_code_challenge is not None) and not has_expected_challenge:
             findings.add("PYOAUTHCAGE_PKCE_EXPECTED_REQUIRED", "a non-empty expected S256 code challenge is required to bind the PKCE verifier to the original authorization request", "expected_code_challenge", "critical")
         if verifier is None:
             if resolved.require_pkce or has_expected_challenge:

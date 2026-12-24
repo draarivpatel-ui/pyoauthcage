@@ -136,7 +136,7 @@ def _audit_auth_command(args: argparse.Namespace) -> int:
         args.input,
         policy=args.policy,
         registered_redirect_uris=args.registered,
-        allowed_scopes=args.allowed_scopes,
+        allowed_scopes=args.allowed_scopes or None,
         denied_scopes=args.denied_scopes,
     )
     _print_audit(result, "audit-auth-url", args.json)
