@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import re
 from typing import Dict, Iterable, List, Optional
+from urllib.parse import unquote_plus
 
 from .errors import OAuthCageError
 from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
-from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, parse_parameters, scan_sensitive_query_parameter_names, split_url_parameters
+from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, parse_parameters, split_url_parameters
 from .pkce import validate_nonce_shape, validate_pkce_verifier_shape, validate_state_shape, verify_pkce, verify_state
 from .policy import OAuthPolicy, resolve_policy
 from .redirect import analyze_uri, audit_redirect_uri
@@ -275,19 +276,20 @@ def _scan_referer(referer: object, policy: OAuthPolicy, findings: FindingCollect
         return
     split = split_url_parameters(referer, policy, "referer")
     findings.extend(split["findings"])
-    encoded_parts = []
-    if split["query"] is not None:
-        encoded_parts.append(("referer query", split["query"]))
-    if split["fragment"] is not None:
-        encoded_parts.append(("referer fragment", split["fragment"]))
-    for label, encoded in encoded_parts:
-        parsed = parse_parameter_string(encoded, policy, label)
-        findings.extend(parsed["findings"])
-        sensitive_scan = scan_sensitive_query_parameter_names(str(encoded))
-        if sensitive_scan["invalid_encoding"] or sensitive_scan["incomplete"]:
-            findings.add("PYOAUTHCAGE_INVALID_ENCODING", "Referer contains invalid or excessively nested percent encoding", "referer", "high")
-        if sensitive_scan["sensitive"]:
-            findings.add("PYOAUTHCAGE_SECRET_IN_REFERER", "sensitive OAuth material appears in a Referer header", "referer", "critical")
+    for encoded in (split["query"], split["fragment"]):
+        # The Referer is the address of another page, so only a secret counts, not its form.
+        text = encoded or ""
+        for _round in range(16):
+            names = {unquote_plus(piece.split("=", 1)[0]).lower() for piece in text.split("&")}
+            if "code" in names or not names.isdisjoint(SENSITIVE_PARAMETER_NAMES):
+                findings.add("PYOAUTHCAGE_SECRET_IN_REFERER", "sensitive OAuth material appears in a Referer header", "referer", "critical")
+                break
+            decoded = unquote_plus(text)
+            if decoded == text:
+                break
+            text = decoded
+        else:
+            findings.add("PYOAUTHCAGE_INVALID_ENCODING", "Referer contains excessively nested percent encoding", "referer", "high")
 
 
 def audit_auth_request(input_value: object, policy: object = None, **options: object):
