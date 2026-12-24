@@ -1,6 +1,7 @@
 """Duplicate preserving application/x-www-form-urlencoded parameter parsing."""
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from .errors import OAuthCageError
@@ -11,6 +12,8 @@ from .validation import collect_string_findings
 
 ParameterValues = Dict[str, List[str]]
 ParameterEntry = Tuple[str, str]
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+_URL_START = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|/")
 _INJECTION_KEYS = {"__proto__", "constructor", "prototype"}
 
 
@@ -169,19 +172,20 @@ def split_url_parameters(input_value: object, policy: OAuthPolicy, field: str):
     if not isinstance(input_value, str):
         return {"base": None, "query": None, "fragment": None, "findings": findings}
     text = input_value
-    if text.startswith("?"):
-        return {"base": None, "query": text[1:], "fragment": None, "findings": findings}
     if text.startswith("#"):
         return {"base": None, "query": None, "fragment": text[1:], "findings": findings}
+    # In a bare query such as "code=x&next=/a?b" the "?" is part of a value.
+    prefix = text.split("?", 1)[0]
+    is_url = "&" not in prefix and ("=" not in prefix or _URL_START.match(prefix) is not None)
     fragment = None
     hash_index = text.find("#")
     if hash_index >= 0:
         fragment = text[hash_index + 1 :]
         text = text[:hash_index]
-    question = text.find("?")
+    question = text.find("?") if is_url else -1
     if question >= 0:
-        return {"base": text[:question], "query": text[question + 1 :], "fragment": fragment, "findings": findings}
-    if ":" in text and text.split(":", 1)[0] and all(char.isalnum() or char in "+-." for char in text.split(":", 1)[0]):
+        return {"base": text[:question] or None, "query": text[question + 1 :], "fragment": fragment, "findings": findings}
+    if is_url and _SCHEME.match(text) is not None:
         return {"base": text, "query": None, "fragment": fragment, "findings": findings}
     return {"base": None, "query": text, "fragment": fragment, "findings": findings}
 

@@ -61,6 +61,7 @@ TOKEN_REQUEST_OPTIONS = frozenset((
 _VISIBLE_ASCII = re.compile(r"^[\x21-\x7E]+$")
 _ERROR_SHAPE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _REQUEST_URI_SHAPE = re.compile(r"^urn:[A-Za-z0-9][A-Za-z0-9-]{1,30}:[A-Za-z0-9._~:-]{8,512}$")
+_PATH_ONLY = re.compile(r"^/?[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?$")
 _S256_CHALLENGE_SHAPE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -233,6 +234,9 @@ def _audit_callback_base(base: object, options: Dict[str, object], policy: OAuth
     registered = options.get("registered_redirect_uris", options.get("registeredRedirectUris"))
     if registered is not None:
         _audit_redirect_value(base, options, policy, findings, "redirect_uri")
+        return
+    if _PATH_ONLY.match(base) is not None:
+        # Web frameworks report the request as "/callback?code=...".
         return
     analyzed = analyze_uri(base, policy, "redirect_uri")
     findings.extend(analyzed["findings"])
