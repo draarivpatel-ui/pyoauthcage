@@ -125,5 +125,55 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(main(["audit-auth-url", "?x=1", "--allowed-scope", "a", "--allowed-scope", "b"]), 1)
 
 
+class UrlOrQueryTests(unittest.TestCase):
+    REGISTERED = ["https://client.example/callback"]
+
+    def test_ampersand_before_the_query_does_not_hide_the_address(self):
+        for text in (
+            "https://evil.example/&x=1?y&",
+            "http://evil.example/&",
+            "https://evil.example/cb;a&b?z&",
+            "https://evil.example&",
+            "javascript:alert(1)//&",
+            " javascript:alert(1)//&",
+            "//evil.example/&",
+            "/\\evil.example/&",
+            "\\\\evil.example&",
+            "/cb&",
+            "evil.example/&x?",
+        ):
+            # Without a registered address only the shape of a URL with a query can be checked.
+            for options in ({"registered_redirect_uris": self.REGISTERED},) + (() if "?" in text else ({},)):
+                with self.subTest(text=text, options=options):
+                    self.assertFalse(callback(text + QUERY, **options).valid)
+
+    def test_registered_uri_with_an_ampersand_in_the_path(self):
+        uri = "https://app.example/t&c/callback"
+        self.assertEqual(codes(callback(uri + "?" + QUERY, registered_redirect_uris=[uri])), set())
+        self.assertFalse(callback(uri + "x?" + QUERY, registered_redirect_uris=[uri]).valid)
+
+    def test_authorization_endpoint_with_an_ampersand_is_checked(self):
+        query = urlencode({
+            "response_type": "code",
+            "client_id": "abc",
+            "redirect_uri": self.REGISTERED[0],
+            "state": STATE,
+            "code_challenge": PAIR.challenge,
+            "code_challenge_method": "S256",
+        })
+        for base, valid in (("https://as.example/a&b", True), ("http://as.example/a&b", False)):
+            for extra in ("?", "?x=1&"):
+                with self.subTest(base=base, extra=extra):
+                    result = audit_auth_request(base + extra + query, registered_redirect_uris=self.REGISTERED)
+                    self.assertEqual(result.valid, valid)
+
+    def test_referer_with_an_ampersand_in_the_path(self):
+        for name in ("code", "access_token", "refresh_token", "client_secret"):
+            for base in ("https://a.example/t&c?", "https://a.example/&?", "/t&c?", "t&c?"):
+                with self.subTest(name=name, base=base):
+                    found = codes(callback("?" + QUERY, referer=base + name + "=SECRETSECRET"))
+                    self.assertIn("PYOAUTHCAGE_SECRET_IN_REFERER", found)
+
+
 if __name__ == "__main__":
     unittest.main()
