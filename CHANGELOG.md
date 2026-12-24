@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 - 2026-12-24
+
+- Security: `expected_state`, `expected_issuer` and `expected_code_challenge` are enforced whatever you pass. A value that is empty or not a string was ignored when the policy makes it optional; it now fails the audit.
+- Security: an empty list passed as the `allowed_scopes` argument allows no scope. It used to allow every scope.
+- Security: the Azure platform address `168.63.129.16`, `192.88.99.0/24`, `3fff::/20` and the AS112 and AMT ranges are refused as endpoint addresses.
+- The `confidential` policy accepts an authorization request that carries only `client_id` and a pushed `request_uri`, as in RFC 9126 section 4.
+- `audit_callback` reads a bare query with a question mark in a value, and accepts the `/callback?code=...` form that web frameworks report. Such a path is not a match for `registered_redirect_uris`. Text with `:`, `/`, `?` or a backslash before the first `=` is read as an address, so its base is checked.
+- The parameters of a Referer are checked for secrets only. Repeated names, `100%` or `%00` in them no longer fail the callback, and a name encoded twice is found beside a malformed value.
+- The CLI refuses a repeated single value option instead of taking the last one.
+
 ## 1.1.1 - 2026-12-24
 
 - Corrected the README installation instructions for the published package.

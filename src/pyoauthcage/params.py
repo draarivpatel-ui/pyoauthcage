@@ -1,6 +1,7 @@
 """Duplicate preserving application/x-www-form-urlencoded parameter parsing."""
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from .errors import OAuthCageError
@@ -11,6 +12,7 @@ from .validation import collect_string_findings
 
 ParameterValues = Dict[str, List[str]]
 ParameterEntry = Tuple[str, str]
+_URL_MARK = re.compile(r"[:/?\\]")
 _INJECTION_KEYS = {"__proto__", "constructor", "prototype"}
 
 
@@ -169,21 +171,22 @@ def split_url_parameters(input_value: object, policy: OAuthPolicy, field: str):
     if not isinstance(input_value, str):
         return {"base": None, "query": None, "fragment": None, "findings": findings}
     text = input_value
-    if text.startswith("?"):
-        return {"base": None, "query": text[1:], "fragment": None, "findings": findings}
     if text.startswith("#"):
         return {"base": None, "query": None, "fragment": text[1:], "findings": findings}
+    # In a bare query such as "code=x&next=/a?b" the "?" is part of a value. Text
+    # with any of these characters before the first "=" is an address, not a query.
+    is_url = _URL_MARK.search(text.split("=", 1)[0]) is not None
     fragment = None
     hash_index = text.find("#")
     if hash_index >= 0:
         fragment = text[hash_index + 1 :]
         text = text[:hash_index]
+    if not is_url:
+        return {"base": None, "query": text, "fragment": fragment, "findings": findings}
     question = text.find("?")
     if question >= 0:
-        return {"base": text[:question], "query": text[question + 1 :], "fragment": fragment, "findings": findings}
-    if ":" in text and text.split(":", 1)[0] and all(char.isalnum() or char in "+-." for char in text.split(":", 1)[0]):
-        return {"base": text, "query": None, "fragment": fragment, "findings": findings}
-    return {"base": None, "query": text, "fragment": fragment, "findings": findings}
+        return {"base": text[:question] or None, "query": text[question + 1 :], "fragment": fragment, "findings": findings}
+    return {"base": text, "query": None, "fragment": fragment, "findings": findings}
 
 
 def parse_parameters(input_value: object, policy: OAuthPolicy, field: str):
