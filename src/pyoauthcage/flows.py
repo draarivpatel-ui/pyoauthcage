@@ -299,9 +299,13 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
     if parsed["fragment_text"] is not None and len(str(parsed["fragment_text"])) > 0:
         findings.add("PYOAUTHCAGE_RESPONSE_MODE_DENIED", "authorization request URL must not carry response parameters in a fragment", "fragment", "critical")
 
+    request_uri = first_value(values, "request_uri")
+    # RFC 9126: the server already holds the other parameters of a pushed request.
+    pushed = resolved.require_par and request_uri is not None and _REQUEST_URI_SHAPE.match(request_uri) is not None
     response_type = first_value(values, "response_type")
     if response_type is None:
-        findings.add("PYOAUTHCAGE_RESPONSE_TYPE_REQUIRED", "authorization request requires response_type", "response_type", "high")
+        if not pushed:
+            findings.add("PYOAUTHCAGE_RESPONSE_TYPE_REQUIRED", "authorization request requires response_type", "response_type", "high")
     else:
         response_tokens = set(response_type.split(" "))
         if response_type in IMPLICIT_RESPONSE_TYPES or "token" in response_tokens or "id_token" in response_tokens:
@@ -312,7 +316,8 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
     _validate_client_id(values, findings, True, "authorization request")
     redirect_uri = first_value(values, "redirect_uri")
     if not redirect_uri:
-        findings.add("PYOAUTHCAGE_REDIRECT_INVALID", "authorization request requires redirect_uri", "redirect_uri", "high")
+        if not pushed:
+            findings.add("PYOAUTHCAGE_REDIRECT_INVALID", "authorization request requires redirect_uri", "redirect_uri", "high")
     else:
         _audit_redirect_value(redirect_uri, options, resolved, findings, "redirect_uri")
 
@@ -320,7 +325,7 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
 
     state = first_value(values, "state")
     if state is None:
-        if resolved.require_state:
+        if resolved.require_state and not pushed:
             findings.add("PYOAUTHCAGE_STATE_REQUIRED", "authorization request requires a high entropy state value", "state", "critical")
     else:
         _validate_shape(lambda value: validate_state_shape(value, resolved.min_state_length), state, "state", findings, "PYOAUTHCAGE_STATE_INVALID")
@@ -331,14 +336,13 @@ def audit_auth_request(input_value: object, policy: object = None, **options: ob
     challenge = first_value(values, "code_challenge")
     challenge_method = first_value(values, "code_challenge_method")
     if challenge is None:
-        if resolved.require_pkce:
+        if resolved.require_pkce and not pushed:
             findings.add("PYOAUTHCAGE_PKCE_REQUIRED", "authorization code flow requires an S256 PKCE challenge", "code_challenge", "critical")
     else:
         _validate_challenge_shape(challenge, challenge_method, findings)
     if challenge is None and challenge_method is not None:
         findings.add("PYOAUTHCAGE_PKCE_INVALID_CHALLENGE", "code_challenge_method without code_challenge is invalid", "code_challenge_method", "high")
 
-    request_uri = first_value(values, "request_uri")
     if resolved.require_par and request_uri is None:
         findings.add("PYOAUTHCAGE_PAR_REQUIRED", "confidential client policy requires a pushed authorization request URI", "request_uri", "high")
     if request_uri is not None and _REQUEST_URI_SHAPE.match(request_uri) is None:
