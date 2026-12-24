@@ -66,7 +66,7 @@ def valid_discovery():
 
 class PublicApiTests(unittest.TestCase):
     def test_version_and_export_shape(self):
-        self.assertEqual(cage.__version__, "1.1.1")
+        self.assertEqual(cage.__version__, "1.1.2")
         self.assertEqual(cage.PYOAUTHCAGE_VERSION, cage.__version__)
         self.assertIn("audit_redirect_uri", cage.__all__)
         self.assertIn("audit_discovery_metadata", cage.__all__)
