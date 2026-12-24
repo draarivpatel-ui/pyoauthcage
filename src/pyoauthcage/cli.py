@@ -17,7 +17,22 @@ from .policy import get_policy
 from .redirect import audit_redirect_uri
 
 
+class _Once(argparse.Action):
+    """Store one value and refuse a repeated option, whose first value would be lost."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[no-untyped-def]
+        seen = namespace.__dict__.setdefault("_seen", set())
+        if self.dest in seen:
+            parser.error("option may be given only once: " + str(option_string))
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 class SafeArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.register("action", None, _Once)
+
     def error(self, message: str) -> None:
         safe = neutralize_terminal_text(redact_sensitive_text(str(message)))
         self.print_usage(sys.stderr)
