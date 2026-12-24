@@ -115,6 +115,8 @@ def ipv4_scope(octets: List[int]) -> str:
         return "metadata"
     if a == 169 and b == 254 and c == 170 and d == 23:
         return "metadata"
+    if octets == [168, 63, 129, 16]:
+        return "metadata"
     if a == 0:
         return "unspecified"
     if a == 10:
@@ -141,7 +143,7 @@ def ipv4_scope(octets: List[int]) -> str:
         return "multicast"
     if a >= 240:
         return "reserved"
-    if a == 192 and b == 0 and c == 0:
+    if a == 192 and (b, c) in ((0, 0), (31, 196), (52, 193), (88, 99), (175, 48)):
         return "protocol"
     return "public"
 
@@ -216,9 +218,11 @@ def ipv6_analysis(groups: List[int]) -> Dict[str, object]:
         return {"scope": "link-local", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
     if (groups[0] & 0xFF00) == 0xFF00:
         return {"scope": "multicast", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
-    if groups[0] == 0x2001 and groups[1] == 0x0DB8:
+    if (groups[0] == 0x2001 and groups[1] == 0x0DB8) or (groups[0] == 0x3FFF and groups[1] < 0x1000):
         return {"scope": "documentation", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
     if groups[0] == 0x2001 and (groups[1] & 0xFE00) == 0:
+        return {"scope": "protocol", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
+    if groups[:3] == [0x2620, 0x004F, 0x8000]:
         return {"scope": "protocol", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
     if groups[0] == 0x0100 and all(group == 0 for group in groups[1:]):
         return {"scope": "discard", "tunnel": None, "embedded_ipv4": None, "embedded_scope": None}
