@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 - 2026-12-24
+
+- Corrected the README installation instructions for the published package.
+- Fixed string concatenation in the README quick-start example.
+
 ## 1.1.0
 
 - Loopback IP redirect URIs (`http://127.0.0.1` and `http://[::1]`) now match a registered loopback redirect with any port when `allow_loopback_http` is enabled, as RFC 8252 section 7.3 and RFC 9700 section 4.1.3 require. Host, path and query still match exactly.

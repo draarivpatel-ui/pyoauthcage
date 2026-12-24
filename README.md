@@ -18,17 +18,13 @@ The library never performs network access. Discovery documents and endpoint URLs
 - Immutable tuple-backed policies, findings, and audit results. Recursive result containers are immutable. Binary discovery input is size checked before copy or decode.
 - Secret redaction. Findings and errors never echo raw authorization codes, verifiers, client secrets, access tokens, or refresh tokens.
 
-## Install for local development
+## Install
 
 ```bash
-python3 -m pip install .
+python3 -m pip install pyoauthcage
 ```
 
-For source checkout use without installation:
-
-```bash
-PYTHONPATH=src python3 -m unittest discover -s tests
-```
+For a source checkout, use `python3 -m pip install .`.
 
 ## Quick start
 
@@ -57,9 +53,9 @@ request_url = (
     "&client_id=client123"
     "&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback"
     "&scope=openid"
-    "&state=" + state
-    "&code_challenge=" + pair.challenge
-    "&code_challenge_method=S256"
+    + "&state=" + state
+    + "&code_challenge=" + pair.challenge
+    + "&code_challenge_method=S256"
 )
 request_result = audit_auth_request(request_url, registered_redirect_uris=registered)
 assert request_result.valid
