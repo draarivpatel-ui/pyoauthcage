@@ -138,6 +138,11 @@ class CliTests(unittest.TestCase):
         code, out, _ = run_cli(args, b" \r\n\t")
         self.assertEqual(code, 1)
 
+    def test_verify_pkce_positional_challenge_with_verifier_stdin(self):
+        code, out, _ = run_cli(["verify-pkce", "--verifier-stdin", CHALLENGE, "--json"], (VERIFIER + "\n").encode())
+        self.assertEqual(code, 0, out)
+        self.assertTrue(payload(out)["valid"])
+
     def test_verify_pkce_success_json(self):
         code, out, _ = run_cli(["verify-pkce", VERIFIER, CHALLENGE, "--json"])
         self.assertEqual(code, 0)
