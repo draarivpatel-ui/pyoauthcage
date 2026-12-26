@@ -212,6 +212,9 @@ def _verify_pkce_command(args: argparse.Namespace) -> int:
         policy = get_policy(args.policy)
         if args.verifier_stdin and args.challenge_stdin:
             raise OAuthInputError("verifier and challenge cannot both use the same stdin stream", code="PYOAUTHCAGE_INVALID_INPUT", field="stdin")
+        # argparse puts a lone positional in the first slot even when stdin supplies it.
+        if args.verifier_stdin and args.challenge is None and args.challenge_option is None:
+            args.challenge, args.verifier = args.verifier, None
         verifier = _select_secret_value(args.verifier, args.verifier_option, args.verifier_stdin, policy.max_parameter_length, "code_verifier")
         challenge = _select_secret_value(args.challenge, args.challenge_option, args.challenge_stdin, policy.max_parameter_length, "code_challenge")
         verify_pkce(verifier, challenge, args.method, policy)
