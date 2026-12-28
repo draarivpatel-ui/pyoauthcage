@@ -4,20 +4,6 @@
 
 The library never performs network access. Discovery documents and endpoint URLs are audited as attacker-controlled data. Runtime dependencies are intentionally absent.
 
-## Security capabilities
-
-- Redirect URI firewall with canonical RFC 3986 exact matching. No prefix matching, wildcard host matching, fragment acceptance, userinfo acceptance, path traversal acceptance, backslash confusion, or open redirect behavior.
-- RFC 8252 aware native redirect rules. HTTP is accepted only for exact `127.0.0.1` or `[::1]` loopback redirects when `allow_loopback_http` is enabled. For those loopback IP redirects the port may differ from the registered one, as RFC 8252 section 7.3 requires; scheme, host, path and query must still match exactly. `localhost` remains rejected unless independently enabled, and its port is always matched exactly. The server must still check that the token request names the same redirect URI as the authorization request.
-- RFC 7636 PKCE generation and verification. Presets accept S256 only and reject plain PKCE downgrade attempts. Verification uses `hmac.compare_digest`.
-- High entropy state and nonce generation with strict shape, entropy length, predictability, whitespace, ASCII, and constant-time equality checks.
-- Authorization request, callback, and token request audits that reject implicit and hybrid token flows, ROPC, missing PKCE, missing state, fragment response modes, duplicate parameters, malformed scopes, and scope escalation.
-- RFC 9207 authorization server mix-up defense through exact canonical `iss` comparison.
-- Detection of token and secret material in callback query strings, fragments, and Referer URLs without echoing secret values into findings or logs.
-- OIDC discovery document validation with exact issuer matching, duplicate JSON key rejection, object injection key rejection, endpoint requirements, signing algorithm policy, PKCE metadata policy, and insecure flow detection.
-- Offline SSRF perimeter checks for loopback, RFC 1918, link-local, CGNAT, multicast, reserved, documentation, cloud metadata, EKS Pod Identity, NAT64, 6to4, Teredo, IPv4-mapped IPv6, IPv4-compatible IPv6, obfuscated decimal, octal, hexadecimal, and shorthand IPv4 forms.
-- Immutable tuple-backed policies, findings, and audit results. Recursive result containers are immutable. Binary discovery input is size checked before copy or decode.
-- Secret redaction. Findings and errors never echo raw authorization codes, verifiers, client secrets, access tokens, or refresh tokens.
-
 ## Install
 
 ```bash
@@ -63,6 +49,20 @@ assert request_result.valid
 # Verify the verifier later at the token endpoint boundary.
 assert verify_pkce(pair.verifier, pair.challenge, "S256")
 ```
+
+## Security capabilities
+
+- Redirect URI firewall with canonical RFC 3986 exact matching. No prefix matching, wildcard host matching, fragment acceptance, userinfo acceptance, path traversal acceptance, backslash confusion, or open redirect behavior.
+- RFC 8252 aware native redirect rules. HTTP is accepted only for exact `127.0.0.1` or `[::1]` loopback redirects when `allow_loopback_http` is enabled. For those loopback IP redirects the port may differ from the registered one, as RFC 8252 section 7.3 requires; scheme, host, path and query must still match exactly. `localhost` remains rejected unless independently enabled, and its port is always matched exactly. The server must still check that the token request names the same redirect URI as the authorization request.
+- RFC 7636 PKCE generation and verification. Presets accept S256 only and reject plain PKCE downgrade attempts. Verification uses `hmac.compare_digest`.
+- High entropy state and nonce generation with strict shape, entropy length, predictability, whitespace, ASCII, and constant-time equality checks.
+- Authorization request, callback, and token request audits that reject implicit and hybrid token flows, ROPC, missing PKCE, missing state, fragment response modes, duplicate parameters, malformed scopes, and scope escalation.
+- RFC 9207 authorization server mix-up defense through exact canonical `iss` comparison.
+- Detection of token and secret material in callback query strings, fragments, and Referer URLs without echoing secret values into findings or logs.
+- OIDC discovery document validation with exact issuer matching, duplicate JSON key rejection, object injection key rejection, endpoint requirements, signing algorithm policy, PKCE metadata policy, and insecure flow detection.
+- Offline SSRF perimeter checks for loopback, RFC 1918, link-local, CGNAT, multicast, reserved, documentation, cloud metadata, EKS Pod Identity, NAT64, 6to4, Teredo, IPv4-mapped IPv6, IPv4-compatible IPv6, obfuscated decimal, octal, hexadecimal, and shorthand IPv4 forms.
+- Immutable tuple-backed policies, findings, and audit results. Recursive result containers are immutable. Binary discovery input is size checked before copy or decode.
+- Secret redaction. Findings and errors never echo raw authorization codes, verifiers, client secrets, access tokens, or refresh tokens.
 
 ## RFC 9207 callback validation
 
