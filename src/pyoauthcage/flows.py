@@ -6,7 +6,7 @@ from typing import Dict, Iterable, List, Optional
 from urllib.parse import unquote_plus
 
 from .errors import OAuthCageError
-from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
+from .models import FindingCollector, OAuthAuditResult, OAuthFinding, finish_audit, has_blocking_findings
 from .params import first_value, has_parameter, parse_parameter_object, parse_parameter_string, parse_parameters, split_url_parameters
 from .pkce import validate_nonce_shape, validate_pkce_verifier_shape, validate_state_shape, verify_pkce, verify_state
 from .policy import OAuthPolicy, resolve_policy
@@ -292,7 +292,7 @@ def _scan_referer(referer: object, policy: OAuthPolicy, findings: FindingCollect
             findings.add("PYOAUTHCAGE_INVALID_ENCODING", "Referer contains excessively nested percent encoding", "referer", "high")
 
 
-def audit_auth_request(input_value: object, policy: object = None, **options: object):
+def audit_auth_request(input_value: object, policy: object = None, **options: object) -> OAuthAuditResult:
     """Audit an authorization request for RFC 9700 conforming code flow use."""
     reject_unknown_options(options, AUTH_REQUEST_OPTIONS, "authorization request audit")
     resolved = resolve_policy(policy if policy is not None else options.get("policy"))
@@ -378,7 +378,7 @@ def audit_callback(
     expected_issuer: object = None,
     referer: object = None,
     **options: object,
-):
+) -> OAuthAuditResult:
     """Audit an authorization callback including RFC 9207 issuer verification."""
     reject_unknown_options(options, CALLBACK_OPTIONS, "callback audit")
     resolved = resolve_policy(policy if policy is not None else options.get("policy"))
@@ -467,7 +467,7 @@ def audit_token_request(
     code_challenge_method: object = "S256",
     registered_redirect_uris: object = None,
     **options: object,
-):
+) -> OAuthAuditResult:
     """Audit a token request and reject ROPC, missing PKCE, and unsafe grants."""
     reject_unknown_options(options, TOKEN_REQUEST_OPTIONS, "token request audit")
     resolved = resolve_policy(policy if policy is not None else options.get("policy"))

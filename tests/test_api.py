@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import typing
 import unittest
 import urllib.parse
 
@@ -447,6 +448,19 @@ class PublicApiTests(unittest.TestCase):
         self.assertIn("\\x1B", cleaned)
         self.assertIn("\\u202E", cleaned)
         self.assertIn("\\u2028", cleaned)
+
+
+class ModelTypeTests(unittest.TestCase):
+    def test_every_audit_names_its_result(self):
+        for audit in (cage.audit_redirect_uri, cage.audit_auth_request, cage.audit_callback, cage.audit_token_request, cage.audit_endpoint_url, cage.audit_discovery_metadata):
+            self.assertIs(typing.get_type_hints(audit).get("return"), cage.OAuthAuditResult, audit.__name__)
+
+    def test_result_fields_have_types(self):
+        for model in (cage.OAuthAuditResult, cage.OAuthFinding):
+            hints = typing.get_type_hints(model)
+            for field in model._fields:
+                self.assertIn(field, hints, model.__name__)
+                self.assertIsNot(hints[field], typing.Any, model.__name__ + "." + field)
 
 
 if __name__ == "__main__":

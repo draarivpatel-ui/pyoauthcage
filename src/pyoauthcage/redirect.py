@@ -5,7 +5,7 @@ import re
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .errors import OAuthCageError, redact_sensitive_text
-from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
+from .models import FindingCollector, OAuthAuditResult, OAuthFinding, finish_audit, has_blocking_findings
 from .network import canonical_ipv6, parse_ipv4_like
 from .params import decode_percent_layers, scan_sensitive_query_parameter_names
 from .policy import OAuthPolicy, resolve_policy
@@ -332,7 +332,7 @@ def _effective_policy(policy: object, options: Dict[str, object]) -> OAuthPolicy
     return base
 
 
-def audit_redirect_uri(candidate: object, registered_redirect_uris: object = None, policy: object = None, **options: object):
+def audit_redirect_uri(candidate: object, registered_redirect_uris: object = None, policy: object = None, **options: object) -> OAuthAuditResult:
     """Audit a redirect URI and require canonical exact-match registration."""
     allowed_options = {
         "policy",
