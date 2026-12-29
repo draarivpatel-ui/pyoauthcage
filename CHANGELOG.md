@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The six audit functions name their result type and the fields of the result have types, so `mypy --strict` can check code that reads `result.valid`. Before, all of it was `Any`.
+- The six audit functions name their result type and the fields of the result have types, so `mypy --strict` can check code that reads `result.valid`. Before, a type checker saw `Any` or a plain `object`.
 
 ## 1.1.3 - 2026-12-29
 
