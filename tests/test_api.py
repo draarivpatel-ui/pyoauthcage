@@ -451,6 +451,10 @@ class PublicApiTests(unittest.TestCase):
 
 
 class ModelTypeTests(unittest.TestCase):
+    def test_every_audit_names_its_result(self):
+        for audit in (cage.audit_redirect_uri, cage.audit_auth_request, cage.audit_callback, cage.audit_token_request):
+            self.assertIs(typing.get_type_hints(audit).get("return"), cage.OAuthAuditResult, audit.__name__)
+
     def test_result_fields_have_types(self):
         for model in (cage.OAuthAuditResult, cage.OAuthFinding):
             hints = typing.get_type_hints(model)
