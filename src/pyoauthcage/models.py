@@ -1,13 +1,14 @@
 """Tuple backed immutable public models for pyoauthcage."""
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Tuple
 
 from .errors import redact_sensitive_text
 from .util import freeze_deep, json_safe, neutralize_terminal_text
 
 SEVERITY_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 BLOCKING_SEVERITIES = {"high", "critical"}
+
 
 class _FindingBase(NamedTuple):
     code: str
@@ -64,7 +65,7 @@ class _ResultBase(NamedTuple):
     policy: str
     valid: bool
     findings: Tuple[OAuthFinding, ...]
-    stats: Dict[str, Any]
+    stats: Mapping[str, Any]
     truncated: bool
     total_findings: int
 
