@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3 - 2026-12-29
+
+- `pyoauthcage verify-pkce CHALLENGE --verifier-stdin` works. Before, the challenge was taken for the verifier and the command refused both.
+
 ## 1.1.2 - 2026-12-24
 
 - Security: `expected_state`, `expected_issuer` and `expected_code_challenge` are enforced whatever you pass. A value that is empty or not a string was ignored when the policy makes it optional; it now fails the audit.
