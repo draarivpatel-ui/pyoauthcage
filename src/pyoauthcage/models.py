@@ -1,8 +1,7 @@
 """Tuple backed immutable public models for pyoauthcage."""
 from __future__ import annotations
 
-import collections
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from .errors import redact_sensitive_text
 from .util import freeze_deep, json_safe, neutralize_terminal_text
@@ -10,7 +9,12 @@ from .util import freeze_deep, json_safe, neutralize_terminal_text
 SEVERITY_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 BLOCKING_SEVERITIES = {"high", "critical"}
 
-_FindingBase = collections.namedtuple("_FindingBase", ["code", "severity", "message", "field", "detail"])
+class _FindingBase(NamedTuple):
+    code: str
+    severity: str
+    message: str
+    field: Optional[str]
+    detail: Optional[object]
 
 
 class OAuthFinding(_FindingBase):
@@ -55,10 +59,14 @@ class OAuthFinding(_FindingBase):
         return result
 
 
-_ResultBase = collections.namedtuple(
-    "_ResultBase",
-    ["kind", "policy", "valid", "findings", "stats", "truncated", "total_findings"],
-)
+class _ResultBase(NamedTuple):
+    kind: str
+    policy: str
+    valid: bool
+    findings: Tuple[OAuthFinding, ...]
+    stats: Dict[str, Any]
+    truncated: bool
+    total_findings: int
 
 
 class OAuthAuditResult(_ResultBase):

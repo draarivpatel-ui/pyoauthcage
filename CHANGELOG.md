@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Public result objects now carry field type annotations so mypy strict mode can check code that reads them. Before this change their fields were untyped tuples and mypy reported every field access as Any.
+
 ## 1.1.3 - 2026-12-29
 
 - `pyoauthcage verify-pkce CHALLENGE --verifier-stdin` works. Before, the challenge was taken for the verifier and the command refused both.
