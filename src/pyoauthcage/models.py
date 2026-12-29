@@ -15,7 +15,7 @@ class _FindingBase(NamedTuple):
     severity: str
     message: str
     field: Optional[str]
-    detail: Optional[object]
+    detail: Optional[str]
 
 
 class OAuthFinding(_FindingBase):

@@ -7,7 +7,7 @@ import re
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from .errors import OAuthCageError, redact_sensitive_text
-from .models import FindingCollector, OAuthFinding, finish_audit, has_blocking_findings
+from .models import FindingCollector, OAuthAuditResult, OAuthFinding, finish_audit, has_blocking_findings
 from .network import internal_hostname, ipv4_scope, ipv6_analysis, parse_ipv4_like, parse_ipv6_literal
 from .policy import OAuthPolicy, resolve_policy
 from .redirect import analyze_uri
@@ -193,7 +193,7 @@ def _canonical_https(value: object, policy: OAuthPolicy, field: str, findings: F
     return str(analyzed["canonical"])
 
 
-def audit_endpoint_url(endpoint: object, policy: object = None) -> object:
+def audit_endpoint_url(endpoint: object, policy: object = None) -> OAuthAuditResult:
     """Audit one OIDC endpoint URL for HTTPS, canonical form, and SSRF posture."""
     resolved = resolve_policy(policy)
     findings = FindingCollector(resolved.max_findings)
@@ -474,7 +474,7 @@ def _scan_mapping_unpaired_surrogates(value: object) -> bool:
     return False
 
 
-def audit_discovery_metadata(input_value: object, expected_issuer: object = None, policy: object = None, **options: object) -> object:
+def audit_discovery_metadata(input_value: object, expected_issuer: object = None, policy: object = None, **options: object) -> OAuthAuditResult:
     """Audit an OIDC discovery document without network access or JSON recursion."""
     reject_unknown_options(options, {"policy", "expectedIssuer"}, "discovery audit")
     resolved = resolve_policy(policy if policy is not None else options.get("policy"))
